@@ -1,5 +1,6 @@
 import { Op } from '@sequelize/core';
 import { buildConsentState, CONSENT_SCAN_CODES } from '../src/utils/consentRules.js';
+import { KIND_LABELS } from '../src/utils/mkf.js';
 import { ENROLL_DOCS } from './enrollmentDocs.js';
 import {
   Recipient, RecipientDoc, RecipientScanDoc, DocType, ReGroup,
@@ -11,8 +12,6 @@ const EXPIRING_SOON_DAYS = 30;
 const PRIMARY_COOLDOWN_DAYS = 365;
 
 const sessionKind = (s) => s?.kind || 'primary';
-
-const KIND_LABELS = { primary: 'Первичная', interim: 'Промежуточная', final: 'Итоговая' };
 
 const fmtDate = (d) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -176,12 +175,15 @@ export function buildLifecycle({
   const cycleDone = !!finalConclusion;
   let cycleHint;
   if (cycleDone) {
-    const verdict = VERDICT_SHORT[finalConclusion.verdict] || '';
-    cycleHint = `Итоги подведены ${fmtRu(finalConclusion.issuedAt)}` + (verdict ? ` · ${verdict}` : '');
+    const ev = finalConclusion.evaluation;
+    const outcome = ev && Number.isFinite(ev.K)
+      ? `${ev.effective ? 'курс результативен' : 'курс нерезультативен'} (K = ${ev.K})`
+      : (VERDICT_SHORT[finalConclusion.verdict] || '');
+    cycleHint = `Итоги подведены ${fmtRu(finalConclusion.issuedAt)}` + (outcome ? ` · ${outcome}` : '');
   } else if (finalSession) {
-    cycleHint = `Итоговая диагностика назначена на ${fmtRu(finalSession.date)}`;
+    cycleHint = `Повторная (контрольная) диагностика от ${fmtRu(finalSession.date)}`;
   } else {
-    cycleHint = 'Подводится итоговой диагностикой в конце цикла';
+    cycleHint = 'Подводится повторной (контрольной) диагностикой в конце курса';
   }
 
   const rawStages = [

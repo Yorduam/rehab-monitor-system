@@ -1,14 +1,3 @@
-
-export const PROFILE_LABELS = {
-  psy: 'Психолог',
-  log: 'Логопед',
-  afk: 'АФК',
-  izo: 'ИЗО',
-  vocal: 'Вокал',
-  instrument: 'Инструменты',
-  theatre: 'Театр'
-};
-
 export const SCALE = [
   { value: 0, short: '0', label: 'Не проявляется' },
   { value: 1, short: '1', label: 'С помощью / редко' },
@@ -101,17 +90,6 @@ export const DIAGNOSTIC_BLOCKS = {
 
 export function getBlock(profileKey) {
   return DIAGNOSTIC_BLOCKS[profileKey] || null;
-}
-
-export function profileLabel(profileKey) {
-  return PROFILE_LABELS[profileKey] || 'Специалист';
-}
-
-export function emptyResults(profileKey) {
-  const block = getBlock(profileKey);
-  const criteria = {};
-  if (block) block.criteria.forEach(c => { criteria[c.id] = null; });
-  return { criteria, comment: '' };
 }
 
 export function averageScore(results) {

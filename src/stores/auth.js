@@ -14,7 +14,7 @@ export const useAuthStore = defineStore('auth', {
   state: () => ({
     user: null,
     stage: AUTH_STAGES.GUEST,
-    loading: false,
+    loading: true,
     notice: ''
   }),
   actions: {

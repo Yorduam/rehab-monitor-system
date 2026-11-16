@@ -8,6 +8,7 @@ const DiagnosticConclusion = sequelize.define('DiagnosticConclusion', {
   verdict: { type: DataTypes.STRING(20), allowNull: true },
   summary: { type: DataTypes.TEXT, allowNull: false },
   recommendations: { type: DataTypes.TEXT, allowNull: true },
+  evaluation: { type: DataTypes.JSON, allowNull: true },
   authorId: { type: DataTypes.INTEGER, allowNull: true },
   issuedAt: { type: DataTypes.DATE, allowNull: false, defaultValue: DataTypes.NOW }
 }, {

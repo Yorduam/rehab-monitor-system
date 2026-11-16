@@ -1,32 +1,32 @@
 <template>
-  <div v-if="authStore.loading" class="loading-screen">
-    <div class="spinner"></div>
-    <p>Загрузка...</p>
-  </div>
-  <div v-else-if="authStore.isAuthenticated" class="app" :class="{ 'app--drawer': ui.drawerOpen }">
-    <Sidebar />
-    <div
-      v-if="ui.isMobile && ui.drawerOpen"
-      class="drawer-backdrop"
-      aria-hidden="true"
-      @click="ui.closeDrawer()"
-    ></div>
-    <div class="main">
-      <Topbar />
-      <div class="content">
-        <transition name="fade" mode="out-in">
-          <component :is="currentComponent" :key="pageStore.current" />
-        </transition>
-      </div>
+  <Transition name="app-swap" mode="out-in">
+    <div v-if="authStore.loading" key="loading" class="loading-screen">
+      <div class="spinner"></div>
+      <p>Загрузка...</p>
     </div>
-    <ChatFab />
-    <MobileBottomNav v-if="ui.isMobile && !staffNav" />
-  </div>
-  <div v-else class="auth-wrapper">
-    <div class="auth-card">
+    <div v-else-if="authStore.isAuthenticated" key="app" class="app" :class="{ 'app--drawer': ui.drawerOpen }">
+      <Sidebar />
+      <div
+        v-if="ui.isMobile && ui.drawerOpen"
+        class="drawer-backdrop"
+        aria-hidden="true"
+        @click="ui.closeDrawer()"
+      ></div>
+      <div class="main">
+        <Topbar />
+        <div class="content">
+          <transition name="fade" mode="out-in">
+            <component :is="currentComponent" :key="pageStore.current" />
+          </transition>
+        </div>
+      </div>
+      <ChatFab />
+      <MobileBottomNav v-if="ui.isMobile && !staffNav" />
+    </div>
+    <div v-else key="auth" class="auth-wrapper">
       <Login />
     </div>
-  </div>
+  </Transition>
 
   <ToastHost />
 </template>
@@ -350,21 +350,24 @@ textarea {
   .content { padding: 0.75rem; padding-bottom: calc(0.75rem + var(--kb)); }
 }
 .auth-wrapper {
-  display: flex;
-  align-items: center;
-  justify-content: center;
   min-height: 100vh;
   min-height: 100dvh;
-  background: var(--bg-app);
-  padding: max(1rem, var(--safe-top)) max(1rem, var(--safe-right))
-           max(1rem, var(--safe-bottom)) max(1rem, var(--safe-left));
+  background: #F7F4ED;
 }
-.auth-card {
-  background: var(--bg-surface);
-  border-radius: var(--radius-xl);
-  width: 100%;
-  max-width: 450px;
-  overflow: hidden;
+.app-swap-enter-active { transition: opacity 0.45s ease; }
+.app-swap-leave-active { transition: opacity 0.3s ease; }
+.app-swap-enter-from,
+.app-swap-leave-to { opacity: 0; }
+.auth-wrapper.app-swap-leave-active .lg-wrap { transition: transform 0.3s ease, filter 0.3s ease; }
+.auth-wrapper.app-swap-enter-active .lg-wrap { transition: transform 0.45s cubic-bezier(0.2, 0.7, 0.2, 1); }
+.auth-wrapper.app-swap-leave-to .lg-wrap { transform: translateY(-12px) scale(0.99); filter: blur(3px); }
+.auth-wrapper.app-swap-enter-from .lg-wrap { transform: translateY(10px); }
+.app.app-swap-enter-active .content { transition: transform 0.45s cubic-bezier(0.2, 0.7, 0.2, 1); }
+.app.app-swap-enter-from .content { transform: translateY(14px); }
+@media (prefers-reduced-motion: reduce) {
+  .auth-wrapper.app-swap-leave-to .lg-wrap,
+  .auth-wrapper.app-swap-enter-from .lg-wrap,
+  .app.app-swap-enter-from .content { transform: none; filter: none; }
 }
 .fade-enter-active, .fade-leave-active {
   transition: opacity 0.2s ease, transform 0.2s ease;

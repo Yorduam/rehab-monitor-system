@@ -415,7 +415,7 @@ import api from '../api';
 import { useAuthStore } from '../stores/auth';
 import { fullName } from '../utils/recipient';
 import { notifySaved } from '../utils/toast';
-import { PROFILE_LABELS } from '../utils/diagnosticBlocks';
+import { PROFILE_LABELS } from '../utils/mkf';
 import DiagnosticFillModal from '../components/DiagnosticFillModal.vue';
 import DiagnosticBoardModal from '../components/DiagnosticBoardModal.vue';
 

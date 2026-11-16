@@ -3,10 +3,10 @@
     <div class="dm-modal" role="dialog" aria-modal="true">
       <div class="dm-head">
         <div class="dm-head-main">
-          <span class="dm-kicker">Диагностика</span>
+          <span class="dm-kicker">{{ sheet?.kindTitle || 'Диагностика по МКФ' }}</span>
           <h2 class="dm-title">{{ recipientName }}</h2>
           <p class="dm-meta" v-if="assignment">
-            {{ blockLabel }} · {{ formatDate(assignment.date) }} · {{ hhmm(assignment.startTime) }}–{{ hhmm(assignment.endTime) }}
+            {{ blockLabel }} · {{ formatDate(assignment.date) }}<template v-if="assignment.startTime"> · {{ hhmm(assignment.startTime) }}–{{ hhmm(assignment.endTime) }}</template>
           </p>
         </div>
         <button class="dm-x" @click="close" aria-label="Закрыть">
@@ -55,15 +55,15 @@
                 результатов других педагогов выдаёт администратор.
               </div>
               <template v-else>
-                <div v-if="peerCriteria.length" class="dm-peer-crits">
-                  <div v-for="c in peerCriteria" :key="c.id" class="dm-peer-crit">
-                    <span class="dm-peer-crit-label">{{ c.label }}</span>
-                    <span class="dm-peer-scale">
-                      <i v-for="s in SCALE" :key="s.value" class="dm-peer-tick" :class="{ on: c.value === s.value }">{{ s.short }}</i>
+                <template v-if="peerSummary">
+                  <p class="dm-peer-line">Оценено категорий: <b>{{ peerSummary.filled }}</b> из {{ peerSummary.total }}</p>
+                  <div class="dm-peer-sev" v-if="peerSummary.filled">
+                    <span v-for="s in peerSummary.bySeverity" :key="s.value" class="dm-peer-sev-item" :class="'sev-' + s.value">
+                      {{ s.value }} · {{ s.short }}: {{ s.count }}
                     </span>
                   </div>
-                </div>
-                <p v-else class="dm-peer-blank">Специалист ещё не внёс оценки.</p>
+                </template>
+                <p v-else class="dm-peer-blank">{{ activeSibling.format === 'legacy' ? 'Бланк в прежнем формате (до МКФ).' : 'Специалист ещё не внёс оценки.' }}</p>
                 <p v-if="peerComment" class="dm-peer-comment">{{ peerComment }}</p>
               </template>
             </div>
@@ -77,51 +77,42 @@
             Заполнение — во вкладке <strong>«Диагностика»</strong>. Здесь показан ход этапов.
           </div>
 
-          <div v-else-if="!data.canEdit" class="dm-notice dm-notice--lock">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-            Это блок другого специалиста. Вы можете просматривать, но редактировать может только назначенный специалист.
-          </div>
-          <div v-else-if="assignment.blockStatus === 'completed'" class="dm-notice dm-notice--done">
-            Этап завершён. Чтобы внести изменения — верните его в работу.
-          </div>
-
-          <div v-if="!hideOwnBlock" class="dm-block" :style="{ '--accent': blockAccent }">
-            <div class="dm-block-head">
-              <span class="dm-block-dot"></span>
-              <span class="dm-block-name">{{ blockLabel }}</span>
-              <span class="dm-block-avg" v-if="avg !== null">Средний балл: {{ avg }}</span>
+          <template v-else>
+            <div v-if="!data.canEdit" class="dm-notice dm-notice--lock">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+              Это блок другого специалиста. Вы можете просматривать, но редактировать может только назначенный специалист.
             </div>
+            <div v-else-if="assignment.blockStatus === 'completed'" class="dm-notice dm-notice--done">
+              Этап сдан. Чтобы внести изменения — верните его в работу.
+            </div>
+            <div v-else-if="sheet?.locked" class="dm-notice dm-notice--done">{{ sheet.locked }}</div>
 
-            <div v-if="block" class="dm-criteria">
-              <div v-for="c in block.criteria" :key="c.id" class="dm-crit">
-                <div class="dm-crit-label">{{ c.label }}</div>
-                <div class="dm-scale" role="radiogroup" :aria-label="c.label">
-                  <button
-                    v-for="s in SCALE"
-                    :key="s.value"
-                    type="button"
-                    class="dm-tick"
-                    :class="{ 'dm-tick--active': form.criteria[c.id] === s.value }"
-                    :disabled="!editable"
-                    :title="s.label"
-                    @click="setScore(c.id, s.value)"
-                  >{{ s.short }}</button>
-                </div>
+            <div class="dm-block">
+              <div class="dm-block-head">
+                <span class="dm-block-name">{{ blockTitle }}</span>
+                <span v-if="sheet?.baselineDate" class="dm-block-avg">Сравнение с первичной от {{ ruDate(sheet.baselineDate) }}</span>
               </div>
+
+              <div v-if="legacy" class="dm-notice dm-notice--done">
+                Бланк заполнен в прежнем формате (до перехода на МКФ).
+                <button v-if="editableRaw" type="button" class="dm-btn dm-btn--secondary dm-inline-btn" @click="restartAsMkf">Заполнить заново по МКФ</button>
+              </div>
+              <MkfSheet
+                v-else-if="sheet?.profileKey"
+                v-model="form"
+                :profile-key="sheet.profileKey"
+                :age-group="sheet.ageGroup"
+                :kind="sheet.kind"
+                :baseline="sheet.baseline"
+                :readonly="!editable"
+              />
+              <div v-else class="dm-nb">У направления не указан профиль — бланк МКФ не к чему привязать.</div>
+
+              <ul v-if="errors.length" class="dm-errors" role="alert">
+                <li v-for="(e, i) in errors" :key="i">{{ e }}</li>
+              </ul>
             </div>
-            <div v-else class="dm-nb">Для этого профиля нет настроенного блока.</div>
-
-            <div class="dm-scale-legend">0 — не проявляется · 4 — сформировано</div>
-
-            <label class="dm-comment-label">Комментарий специалиста</label>
-            <textarea
-              class="dm-comment"
-              v-model="form.comment"
-              :disabled="!editable"
-              rows="3"
-              placeholder="Наблюдения, рекомендации…"
-            ></textarea>
-          </div>
+          </template>
         </div>
 
         <div class="dm-foot">
@@ -130,13 +121,13 @@
           </div>
           <div class="dm-foot-actions">
             <button class="dm-btn dm-btn--ghost" @click="close">Закрыть</button>
-            <template v-if="data.canEdit && !hideOwnBlock">
+            <template v-if="data.canEdit && !hideOwnBlock && !sessionClosed">
               <template v-if="assignment.blockStatus === 'completed'">
                 <button class="dm-btn dm-btn--secondary" :disabled="saving" @click="reopen">Вернуть в работу</button>
               </template>
-              <template v-else>
+              <template v-else-if="!legacy">
                 <button class="dm-btn dm-btn--secondary" :disabled="saving" @click="saveDraft">Сохранить черновик</button>
-                <button class="dm-btn dm-btn--primary" :disabled="saving" @click="completeStage">Завершить свой этап</button>
+                <button class="dm-btn dm-btn--primary" :disabled="saving" @click="completeStage">Сдать этап</button>
               </template>
             </template>
           </div>
@@ -154,11 +145,13 @@ import api from '../api';
 import { useAuthStore } from '../stores/auth';
 import { fullName } from '../utils/recipient';
 import { notifySaved } from '../utils/toast';
-import { SCALE, getBlock, profileLabel, averageScore } from '../utils/diagnosticBlocks';
 import { useScrollLock } from '../utils/scrollLock';
+import MkfSheet from './MkfSheet.vue';
+import {
+  MKF_SCALE, PROFILE_LABELS, PROFILE_TITLES, isMkfResults, emptyMkfResults, completionErrors, blockProgress, profileLabel
+} from '../utils/mkf';
 
 useScrollLock();
-
 
 const authStore = useAuthStore();
 const hideOwnBlock = computed(() => authStore.isTeacher);
@@ -175,40 +168,35 @@ const saving = ref(false);
 const data = reactive({ canEdit: false });
 const assignment = ref(null);
 const session = ref(null);
-const form = reactive({ criteria: {}, comment: '' });
+const sheet = ref(null);
+const form = ref(null);
+const legacy = ref(false);
+const errors = ref([]);
 const openSibling = ref(null);
 let poller = null;
 
 const profileKey = computed(() => assignment.value?.direction?.profileKey || '');
-const block = computed(() => getBlock(profileKey.value));
-const blockLabel = computed(() => block.value?.label || assignment.value?.direction?.name || profileLabel(profileKey.value));
-const blockAccent = computed(() => block.value?.accent || '#3F6E3F');
+const blockLabel = computed(() => PROFILE_LABELS[profileKey.value] || assignment.value?.direction?.name || profileLabel(profileKey.value));
+const blockTitle = computed(() => PROFILE_TITLES[profileKey.value] || assignment.value?.direction?.name || 'Бланк МКФ');
 const recipientName = computed(() => assignment.value?.recipient ? fullName(assignment.value.recipient) : 'Реабилитант');
-const avg = computed(() => averageScore(form));
-const editable = computed(() => data.canEdit && assignment.value?.blockStatus !== 'completed');
+const sessionClosed = computed(() => !!sheet.value?.locked && assignment.value?.blockStatus !== 'completed');
+const editableRaw = computed(() => data.canEdit && assignment.value?.blockStatus !== 'completed' && !sheet.value?.locked);
+const editable = computed(() => editableRaw.value && !legacy.value);
 
-const statusLabel = computed(() => {
-  const s = assignment.value?.blockStatus;
-  if (s === 'completed') return 'Этап завершён';
-  return 'В работе';
-});
-const statusClass = computed(() => assignment.value?.blockStatus === 'completed' ? 'is-done' : 'is-progress');
+const statusLabel = computed(() => (assignment.value?.blockStatus === 'completed' ? 'Этап сдан' : 'В работе'));
+const statusClass = computed(() => (assignment.value?.blockStatus === 'completed' ? 'is-done' : 'is-progress'));
 
-const activeSibling = computed(() =>
-  session.value?.siblings?.find((b) => b.id === openSibling.value) || null
-);
-const peerCriteria = computed(() => {
+const activeSibling = computed(() => session.value?.siblings?.find((b) => b.id === openSibling.value) || null);
+const peerSummary = computed(() => {
   const b = activeSibling.value;
-  if (!b || b.resultsHidden) return [];
-  const schema = getBlock(b.profileKey || b.direction?.profileKey);
-  if (!schema) return [];
-  const stored = b.results?.criteria || {};
-  const rows = schema.criteria.map((c) => ({
-    id: c.id,
-    label: c.label,
-    value: stored[c.id] === undefined ? null : stored[c.id]
-  }));
-  return rows.some((r) => r.value !== null && r.value !== '') ? rows : [];
+  if (!b || b.resultsHidden || !isMkfResults(b.results)) return null;
+  const pk = b.profileKey || b.direction?.profileKey;
+  const progress = blockProgress(pk, b.results, b.results.ageGroup);
+  const values = Object.values(b.results.scores || {});
+  return {
+    ...progress,
+    bySeverity: MKF_SCALE.map((s) => ({ ...s, count: values.filter((v) => v === s.value).length })).filter((s) => s.count)
+  };
 });
 const peerComment = computed(() => {
   const b = activeSibling.value;
@@ -226,16 +214,13 @@ const load = async (silent = false) => {
     const { data: res } = await api.get(`/schedule/assignments/${props.assignmentId}`);
     assignment.value = res.assignment;
     session.value = res.session;
+    sheet.value = res.sheet || null;
     data.canEdit = res.canEdit;
     if (silent) return;
-    const stored = res.assignment.results || {};
-    const criteria = {};
-    (block.value?.criteria || []).forEach(c => {
-      const v = stored.criteria ? stored.criteria[c.id] : undefined;
-      criteria[c.id] = (v === undefined ? null : v);
-    });
-    form.criteria = criteria;
-    form.comment = stored.comment || res.assignment.comment || '';
+    const stored = res.assignment.results;
+    legacy.value = !!stored && !isMkfResults(stored);
+    form.value = isMkfResults(stored) ? JSON.parse(JSON.stringify(stored)) : emptyMkfResults(res.sheet?.ageGroup || null);
+    errors.value = [];
   } catch (err) {
     console.error(err);
     if (!silent) assignment.value = null;
@@ -244,37 +229,54 @@ const load = async (silent = false) => {
   }
 };
 
-const setScore = (critId, val) => {
-  if (!editable.value) return;
-  form.criteria[critId] = form.criteria[critId] === val ? null : val;
+const restartAsMkf = () => {
+  legacy.value = false;
+  form.value = emptyMkfResults(sheet.value?.ageGroup || null);
 };
 
-const payload = () => ({ results: { criteria: { ...form.criteria }, comment: form.comment }, comment: form.comment });
+const withBaselineGoals = (value) => {
+  const base = sheet.value?.baseline?.goals || [];
+  if (sheet.value?.kind !== 'final' || !base.length) return value;
+  const status = new Map((value.goals || []).map((g) => [g.id, g.status || null]));
+  return { ...value, goals: base.map((g) => ({ id: g.id, text: g.text, status: status.get(g.id) || null })) };
+};
+
+const failure = (err, fallback) => {
+  const payload = err?.response?.data || {};
+  errors.value = payload.errors?.length ? payload.errors : [payload.message || fallback];
+};
 
 const saveDraft = async () => {
   saving.value = true;
+  errors.value = [];
   try {
-    await api.patch(`/schedule/assignments/${props.assignmentId}`, payload());
+    await api.patch(`/schedule/assignments/${props.assignmentId}`, { results: form.value });
     emit('updated');
     await load();
-    notifySaved('Черновик диагностики сохранён');
+    notifySaved('Черновик бланка сохранён');
   } catch (err) {
-    alert(err.response?.data?.message || 'Не удалось сохранить');
+    failure(err, 'Не удалось сохранить');
   } finally {
     saving.value = false;
   }
 };
 
 const completeStage = async () => {
+  form.value = withBaselineGoals(form.value);
+  const local = completionErrors(sheet.value?.profileKey, form.value, { kind: sheet.value?.kind, ageGroup: sheet.value?.ageGroup });
+  if (local.length) {
+    errors.value = local;
+    return;
+  }
   saving.value = true;
+  errors.value = [];
   try {
-    const { data: res } = await api.post(`/schedule/assignments/${props.assignmentId}/complete`, payload());
-    assignment.value = res.assignment;
-    session.value = res.session;
+    await api.post(`/schedule/assignments/${props.assignmentId}/complete`, { results: form.value });
     emit('updated');
-    notifySaved('Этап завершён, результаты сохранены');
+    await load();
+    notifySaved('Этап сдан, бланк зафиксирован');
   } catch (err) {
-    alert(err.response?.data?.message || 'Не удалось завершить этап');
+    failure(err, 'Не удалось сдать этап');
   } finally {
     saving.value = false;
   }
@@ -282,14 +284,14 @@ const completeStage = async () => {
 
 const reopen = async () => {
   saving.value = true;
+  errors.value = [];
   try {
-    const { data: res } = await api.post(`/schedule/assignments/${props.assignmentId}/reopen`);
-    assignment.value = res.assignment;
-    session.value = res.session;
+    await api.post(`/schedule/assignments/${props.assignmentId}/reopen`);
     emit('updated');
+    await load();
     notifySaved('Этап снова открыт для редактирования');
   } catch (err) {
-    alert(err.response?.data?.message || 'Не удалось изменить статус');
+    failure(err, 'Не удалось изменить статус');
   } finally {
     saving.value = false;
   }
@@ -297,12 +299,16 @@ const reopen = async () => {
 
 const specialtyName = (b) => {
   const pk = b.profileKey || b.direction?.profileKey;
-  return getBlock(pk)?.label || b.direction?.name || profileLabel(pk);
+  return PROFILE_LABELS[pk] || b.direction?.name || profileLabel(pk);
 };
 
 const close = () => emit('close');
 
 const hhmm = (t) => (t ? String(t).slice(0, 5) : '');
+const ruDate = (v) => {
+  const m = String(v ?? '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return m ? `${m[3]}.${m[2]}.${m[1]}` : '';
+};
 const MONTHS = ['января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря'];
 const formatDate = (d) => {
   if (!d) return '';
@@ -329,7 +335,7 @@ onUnmounted(() => { if (poller) clearInterval(poller); });
 }
 .dm-modal {
   background: #F7F4ED;
-  width: 100%; max-width: 620px;
+  width: 100%; max-width: 780px;
   border-radius: 1.1rem;
   border: 1px solid #E4DECF;
   box-shadow: 0 24px 60px rgba(17,34,17,0.28);
@@ -405,16 +411,14 @@ onUnmounted(() => { if (poller) clearInterval(poller); });
   padding: 0.5rem 0.65rem; border-radius: 0.5rem;
   background: #FAE9E0; color: #8A3A28; font-size: 0.8rem; line-height: 1.45;
 }
-.dm-peer-crits { display: flex; flex-direction: column; gap: 0.35rem; }
-.dm-peer-crit { display: flex; align-items: center; justify-content: space-between; gap: 0.7rem; flex-wrap: wrap; }
-.dm-peer-crit-label { font-size: 0.82rem; color: #131713; flex: 1; min-width: 120px; }
-.dm-peer-scale { display: inline-flex; gap: 0.2rem; }
-.dm-peer-tick {
-  width: 1.45rem; height: 1.45rem; display: grid; place-items: center;
-  border-radius: 0.38rem; border: 1px solid #E4DECF; background: #fff;
-  color: #B4B0A4; font-size: 0.73rem; font-weight: 600; font-style: normal;
-}
-.dm-peer-tick.on { background: #5F7E45; border-color: #5F7E45; color: #fff; }
+.dm-peer-line { margin: 0 0 0.4rem; font-size: 0.82rem; color: #4F564A; }
+.dm-peer-sev { display: flex; flex-wrap: wrap; gap: 0.3rem; }
+.dm-peer-sev-item { font-size: 0.75rem; font-weight: 600; padding: 0.2rem 0.5rem; border-radius: 999px; background: #F3EEE4; color: #4F564A; }
+.dm-peer-sev-item.sev-0 { background: #E6F0DA; color: #4E7A3A; }
+.dm-peer-sev-item.sev-1 { background: #EEF0D2; color: #6F7F2C; }
+.dm-peer-sev-item.sev-2 { background: #F8E8CC; color: #A0661D; }
+.dm-peer-sev-item.sev-3 { background: #F6DDD3; color: #B0533F; }
+.dm-peer-sev-item.sev-4 { background: #EFD0C8; color: #7A2A20; }
 .dm-peer-blank { margin: 0; font-size: 0.81rem; color: #8A8F82; font-style: italic; }
 .dm-peer-comment {
   margin: 0.55rem 0 0; padding: 0.5rem 0.65rem; border-radius: 0.5rem;
@@ -427,55 +431,27 @@ onUnmounted(() => { if (poller) clearInterval(poller); });
 }
 
 .dm-notice {
-  display: flex; align-items: center; gap: 0.5rem;
+  display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem;
   padding: 0.65rem 0.85rem; border-radius: 0.7rem; margin-bottom: 1rem;
   font-size: 0.83rem;
 }
 .dm-notice--lock { background: #FAE9E0; color: #8A3A28; }
 .dm-notice--done { background: #F3EEE4; color: #4F564A; }
 .dm-notice--info { background: #ECF1E7; color: #3F6E3F; }
+.dm-inline-btn { padding: 0.35rem 0.75rem; font-size: 0.8rem; }
 
 .dm-block {
   background: #FFFFFF; border: 1px solid #E4DECF; border-radius: 0.9rem;
-  padding: 1.05rem 1.1rem; border-left: 4px solid var(--accent);
+  padding: 1.05rem 1.1rem;
 }
-.dm-block-head { display: flex; align-items: center; gap: 0.55rem; margin-bottom: 0.9rem; }
-.dm-block-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); }
+.dm-block-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0.35rem 0.75rem; margin-bottom: 0.9rem; }
 .dm-block-name { font-family: 'Lora', Georgia, serif; font-size: 1.05rem; color: #0F140F; font-weight: 600; }
-.dm-block-avg { margin-left: auto; font-size: 0.78rem; color: #6E7368; }
-
-.dm-criteria { display: flex; flex-direction: column; gap: 0.7rem; }
-.dm-crit {
-  display: flex; align-items: center; justify-content: space-between; gap: 1rem;
-  flex-wrap: wrap;
-}
-.dm-crit-label { font-size: 0.9rem; color: #131713; flex: 1; min-width: 140px; }
-.dm-scale { display: inline-flex; gap: 0.3rem; }
-.dm-tick {
-  width: 2.1rem; height: 2.1rem; border-radius: 0.55rem;
-  border: 1px solid #D6CFBE; background: #FBF9F3; color: #4F564A;
-  font-weight: 600; font-size: 0.9rem; cursor: pointer;
-  transition: background 0.12s, color 0.12s, border-color 0.12s, transform 0.12s;
-}
-.dm-tick:hover:not(:disabled) { border-color: var(--accent); transform: translateY(-1px); }
-.dm-tick--active {
-  background: var(--accent); color: #FFFFFF; border-color: var(--accent);
-}
-.dm-tick:disabled { cursor: default; opacity: 0.75; }
-.dm-scale-legend { margin-top: 0.7rem; font-size: 0.72rem; color: #8A8F82; }
-
-.dm-comment-label {
-  display: block; margin: 1rem 0 0.4rem;
-  font-size: 0.78rem; font-weight: 600; color: #4F564A;
-}
-.dm-comment {
-  width: 100%; border: 1px solid #D6CFBE; border-radius: 0.6rem;
-  padding: 0.6rem 0.75rem; font-family: inherit; font-size: 0.88rem;
-  color: #131713; background: #FBF9F3; resize: vertical;
-}
-.dm-comment:focus { outline: none; border-color: #5F7E45; box-shadow: 0 0 0 3px rgba(95,126,69,0.18); }
-.dm-comment:disabled { background: #F3EEE4; color: #6E7368; }
+.dm-block-avg { font-size: 0.78rem; color: #6E7368; }
 .dm-nb { color: #6E7368; font-size: 0.85rem; }
+.dm-errors {
+  margin: 0.9rem 0 0; padding: 0.6rem 0.9rem 0.6rem 1.6rem; border-radius: 0.6rem;
+  background: #FAE9E0; color: #6E2B22; font-size: 0.82rem;
+}
 
 .dm-foot {
   display: flex; align-items: center; justify-content: space-between; gap: 1rem;
@@ -522,6 +498,7 @@ onUnmounted(() => { if (poller) clearInterval(poller); });
     -webkit-overflow-scrolling: touch;
     overscroll-behavior: contain;
   }
+  .dm-block { padding: 0.8rem; }
   .dm-foot {
     flex: 0 0 auto;
     padding: 0.875rem 1rem calc(0.875rem + var(--safe-bottom));
@@ -530,9 +507,5 @@ onUnmounted(() => { if (poller) clearInterval(poller); });
   }
   .dm-foot-actions { width: 100%; }
   .dm-foot-actions > * { flex: 1 1 auto; }
-
-  .dm-crit { flex-direction: column; align-items: stretch; gap: 0.4rem; }
-  .dm-scale { display: grid; grid-template-columns: repeat(5, 1fr); gap: 0.3rem; }
-  .dm-tick { width: 100%; height: 2.75rem; }
 }
 </style>

@@ -72,22 +72,20 @@
             </div>
 
             <template v-else>
-              <div v-if="criteriaOf(b).length" class="db-crits">
-                <div v-for="c in criteriaOf(b)" :key="c.id" class="db-crit">
-                  <span class="db-crit-label">{{ c.label }}</span>
-                  <span class="db-crit-scale" :aria-label="c.label">
-                    <i
-                      v-for="s in SCALE"
-                      :key="s.value"
-                      class="db-tick"
-                      :class="{ on: c.value === s.value }"
-                      :title="s.label"
-                    >{{ s.short }}</i>
+              <div v-if="summaryOf(b)" class="db-crits">
+                <div class="db-sum-line">
+                  Оценено категорий МКФ: <b>{{ summaryOf(b).filled }}</b> из {{ summaryOf(b).total }}
+                </div>
+                <div v-if="summaryOf(b).bySeverity.length" class="db-sev">
+                  <span v-for="s in summaryOf(b).bySeverity" :key="s.value" class="db-sev-item" :class="'sev-' + s.value" :title="s.label">
+                    {{ s.value }} · {{ s.short }}: {{ s.count }}
                   </span>
                 </div>
-                <div class="db-avg" v-if="avgOf(b) !== null">Средний балл: {{ avgOf(b) }}</div>
+                <div v-if="summaryOf(b).dynamics" class="db-dyn">
+                  Динамика к первичной: лучше — {{ summaryOf(b).dynamics.better }}, без изменений — {{ summaryOf(b).dynamics.same }}, хуже — {{ summaryOf(b).dynamics.worse }}
+                </div>
               </div>
-              <p v-else class="db-blank">Специалист ещё не внёс оценки.</p>
+              <p v-else class="db-blank">{{ b.format === 'legacy' ? 'Бланк заполнен в прежнем формате (до МКФ).' : 'Специалист ещё не внёс оценки.' }}</p>
 
               <p v-if="commentOf(b)" class="db-block-comment">{{ commentOf(b) }}</p>
             </template>
@@ -105,7 +103,18 @@
           <section class="db-concl">
             <h3 class="db-concl-title">Итоговое заключение</h3>
 
-            <div v-if="session.conclusion && !editingConclusion" class="db-concl-view">
+            <div v-if="session.kind === 'final' && !(session.conclusion && !editingConclusion)" class="db-concl-view">
+              <p class="db-concl-none">
+                Заключение по повторной (контрольной) диагностике выдаётся на странице «Диагностика»:
+                там же считается эффективность курса (K = P + C + R + U).
+              </p>
+              <button class="dm-btn dm-btn--secondary" @click="openDiagnosticsPage">Открыть диагностику</button>
+            </div>
+
+            <div v-else-if="session.conclusion && !editingConclusion" class="db-concl-view">
+              <p v-if="session.conclusion.evaluation" class="db-concl-verdict" :class="session.conclusion.evaluation.effective ? 'is-recommended' : 'is-rejected'">
+                K = {{ session.conclusion.evaluation.K }} — {{ session.conclusion.evaluation.effective ? 'курс результативен' : 'курс нерезультативен' }}
+              </p>
               <p v-if="session.conclusion.verdict" class="db-concl-verdict" :class="'is-' + session.conclusion.verdict">
                 {{ VERDICT_LABELS[session.conclusion.verdict] }}
               </p>
@@ -118,8 +127,11 @@
                 {{ session.conclusion.authorName || 'Специалист' }},
                 {{ formatDateTime(session.conclusion.issuedAt) }}
               </p>
-              <button v-if="session.canConclude" class="dm-btn dm-btn--ghost" @click="startEditConclusion">
+              <button v-if="session.canConclude && session.kind !== 'final'" class="dm-btn dm-btn--ghost" @click="startEditConclusion">
                 Изменить заключение
+              </button>
+              <button v-else-if="session.canConclude" class="dm-btn dm-btn--ghost" @click="openDiagnosticsPage">
+                Изменить на странице «Диагностика»
               </button>
             </div>
 
@@ -127,7 +139,7 @@
               <p v-if="conclusionBlockReason" class="db-concl-warn">
                 {{ conclusionBlockReason }}
               </p>
-              <label class="db-field">
+              <label v-if="!session.observation" class="db-field">
                 <span>Решение по итогам</span>
                 <select v-model="conclForm.verdict" class="db-input">
                   <option value="">— не выбрано —</option>
@@ -177,6 +189,12 @@
             :disabled="busy"
             @click="cancelSession"
           >Отменить заявку</button>
+          <button
+            v-if="session.canDownloadProtocol"
+            class="dm-btn dm-btn--secondary"
+            :disabled="protocolBusy"
+            @click="downloadProtocol"
+          >{{ protocolBusy ? 'Формируем…' : 'Протокол МКФ (Word)' }}</button>
           <button class="dm-btn dm-btn--ghost" @click="close">Закрыть</button>
         </div>
       </template>
@@ -192,8 +210,9 @@ import api from '../api';
 import { useAuthStore } from '../stores/auth';
 import { fullName } from '../utils/recipient';
 import { notifySaved } from '../utils/toast';
-import { SCALE, getBlock, profileLabel, averageScore } from '../utils/diagnosticBlocks';
 import { useScrollLock } from '../utils/scrollLock';
+import { usePageStore } from '../stores/page';
+import { MKF_SCALE, PROFILE_TITLES, isMkfResults, blockProgress, dynamicsOf, profileLabel } from '../utils/mkf';
 
 useScrollLock();
 
@@ -259,25 +278,33 @@ const canCancel = computed(() =>
 function statusLabel(s) {
   return { open: 'свободна', in_progress: 'в работе', completed: 'завершена', cancelled: 'отменена' }[s] || s;
 }
+const ACCENTS = { psy: '#4A7390', log: '#437A7A', afk: '#B07223', izo: '#845B8B', theatre: '#B0533F', vocal: '#5F7E45', instrument: '#6F4514' };
 function blockLabel(b) {
-  return getBlock(b.profileKey)?.label || b.direction?.name || profileLabel(b.profileKey);
+  return PROFILE_TITLES[b.profileKey] || b.direction?.name || profileLabel(b.profileKey);
 }
 function accentOf(b) {
-  return getBlock(b.profileKey)?.accent || '#5F7E45';
+  return ACCENTS[b.profileKey] || '#5F7E45';
 }
-function criteriaOf(b) {
-  const schema = getBlock(b.profileKey);
-  if (!schema) return [];
-  const stored = b.results?.criteria || {};
-  const rows = schema.criteria.map((c) => ({
-    id: c.id,
-    label: c.label,
-    value: stored[c.id] === undefined ? null : stored[c.id]
-  }));
-  return rows.some((r) => r.value !== null && r.value !== '') ? rows : [];
-}
-function avgOf(b) {
-  return averageScore(b.results);
+function summaryOf(b) {
+  if (!isMkfResults(b.results)) return null;
+  const progress = blockProgress(b.profileKey, b.results, b.results.ageGroup || session.value?.ageGroup || null);
+  if (!progress.filled) return null;
+  const scores = b.results.scores || {};
+  const values = Object.values(scores);
+  const base = session.value?.kind !== 'primary' ? session.value?.baseline?.profiles?.[b.profileKey]?.scores : null;
+  let dynamics = null;
+  if (base) {
+    dynamics = { better: 0, same: 0, worse: 0 };
+    for (const [code, v] of Object.entries(scores)) {
+      const d = dynamicsOf(base[code], v);
+      if (d) dynamics[d] += 1;
+    }
+  }
+  return {
+    ...progress,
+    bySeverity: MKF_SCALE.map((s) => ({ ...s, count: values.filter((v) => v === s.value).length })).filter((s) => s.count),
+    dynamics
+  };
 }
 function commentOf(b) {
   return b.results?.comment || b.comment || '';
@@ -363,6 +390,38 @@ async function cancelSession() {
 }
 
 const close = () => emit('close');
+
+const pageStore = usePageStore();
+function openDiagnosticsPage() {
+  const s = session.value;
+  if (!s) return;
+  emit('close');
+  pageStore.setPage('diagnostics', 'Диагностика', { recipientId: s.recipientId, sessionId: s.id });
+}
+
+const protocolBusy = ref(false);
+async function downloadProtocol() {
+  if (protocolBusy.value) return;
+  protocolBusy.value = true;
+  try {
+    const res = await api.get(`/schedule/sessions/${props.sessionId}/protocol`, { responseType: 'blob' });
+    const disp = res.headers?.['content-disposition'] || '';
+    const m = disp.match(/filename\*=UTF-8''([^;]+)/i);
+    const name = m ? decodeURIComponent(m[1]) : 'Протокол_МКФ.docx';
+    const url = URL.createObjectURL(res.data);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+  } catch (err) {
+    alert('Не удалось сформировать протокол.');
+  } finally {
+    protocolBusy.value = false;
+  }
+}
 
 const hhmm = (t) => (t ? String(t).slice(0, 5) : '');
 const MONTHS = ['января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря'];
@@ -477,7 +536,15 @@ onUnmounted(() => { if (poller) clearInterval(poller); });
   color: #B4B0A4; font-size: 0.76rem; font-weight: 600; font-style: normal;
 }
 .db-tick.on { background: var(--accent); border-color: var(--accent); color: #fff; }
-.db-avg { margin-top: 0.25rem; font-size: 0.78rem; color: #6E7368; }
+.db-sum-line { font-size: 0.84rem; color: #4F564A; }
+.db-sev { display: flex; flex-wrap: wrap; gap: 0.3rem; }
+.db-sev-item { font-size: 0.75rem; font-weight: 600; padding: 0.2rem 0.5rem; border-radius: 999px; background: #F3EEE4; color: #4F564A; }
+.db-sev-item.sev-0 { background: #E6F0DA; color: #4E7A3A; }
+.db-sev-item.sev-1 { background: #EEF0D2; color: #6F7F2C; }
+.db-sev-item.sev-2 { background: #F8E8CC; color: #A0661D; }
+.db-sev-item.sev-3 { background: #F6DDD3; color: #B0533F; }
+.db-sev-item.sev-4 { background: #EFD0C8; color: #7A2A20; }
+.db-dyn { font-size: 0.8rem; color: #4F564A; }
 .db-blank { margin: 0; font-size: 0.83rem; color: #8A8F82; font-style: italic; }
 .db-block-comment {
   margin: 0; padding: 0.55rem 0.7rem; border-radius: 0.55rem;

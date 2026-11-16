@@ -1300,7 +1300,8 @@
                   </div>
                   <div class="cyc-fact">
                     <div class="cyc-fact-k">Итог</div>
-                    <div class="cyc-fact-v" v-if="activeCycle.final">{{ capitalize(verdictLabel(activeCycle.final.conclusion.verdict)) }}</div>
+                    <div class="cyc-fact-v" v-if="activeCycle.final?.conclusion?.evaluation">{{ capitalize(effLabel(activeCycle.final.conclusion.evaluation)) }}</div>
+                    <div class="cyc-fact-v" v-else-if="activeCycle.final">Курс завершён<span class="unit"> без оценки по МКФ</span></div>
                     <div class="cyc-fact-v" v-else>—<span class="unit"> заключения нет</span></div>
                   </div>
                 </div>
@@ -1331,6 +1332,15 @@
                       </summary>
                       <div class="dir-body">
                         <div v-if="b.resultsHidden" class="empty">Результаты доступны только автору блока</div>
+                        <MkfSheet
+                          v-else-if="isMkfResults(b.results)"
+                          :profile-key="b.profileKey"
+                          :age-group="b.results.ageGroup || s.ageGroup"
+                          :kind="s.kind || 'primary'"
+                          :baseline="(s.kind || 'primary') !== 'primary' ? (s.baseline?.profiles?.[b.profileKey] || null) : null"
+                          :model-value="b.results"
+                          readonly
+                        />
                         <template v-else>
                           <div v-if="dirComment(b)" class="dir-comment">
                             <div class="dir-comment-k">Комментарий специалиста</div>
@@ -1365,8 +1375,14 @@
                       </div>
                     </details>
 
-                    <div v-if="s.conclusion" class="diag-concl" :class="{ 'is-stop': s.conclusion.verdict === 'rejected' }">
-                      <div class="diag-concl-h">Заключение · {{ verdictLabel(s.conclusion.verdict) }}</div>
+                    <div v-if="s.conclusion" class="diag-concl" :class="{ 'is-stop': s.conclusion.verdict === 'rejected' || s.conclusion.evaluation?.effective === false }">
+                      <div class="diag-concl-h">Заключение<template v-if="(s.kind || 'primary') === 'primary'"> · {{ verdictLabel(s.conclusion.verdict) }}</template><template v-else-if="s.conclusion.evaluation"> · {{ effLabel(s.conclusion.evaluation) }}</template></div>
+                      <details v-if="s.conclusion.evaluation" class="crit" style="margin-bottom:.5rem;">
+                        <summary class="crit-sum">Оценка эффективности курса <span class="crit-count">K = {{ s.conclusion.evaluation.K }}</span></summary>
+                        <div class="crit-body">
+                          <MkfEvaluation :evaluation="s.conclusion.evaluation" readonly />
+                        </div>
+                      </details>
                       <p v-if="s.conclusion.summary" class="diag-concl-p">{{ s.conclusion.summary }}</p>
                       <p v-if="s.conclusion.recommendations" class="diag-concl-p">{{ s.conclusion.recommendations }}</p>
                       <div class="diag-concl-m">{{ s.conclusion.authorName || 'Автор не указан' }} · {{ formatDate(s.conclusion.issuedAt) }}</div>
@@ -2220,6 +2236,9 @@ import { CONSENT_SCAN_CODES, INCAPACITY_MIN_AGE } from '../utils/consentRules';
 import { splitDiagnoses, formatDiagnoses } from '../utils/diagnosisList';
 import { notify, notifySaved } from '../utils/toast';
 import { SCALE, getBlock, averageScore } from '../utils/diagnosticBlocks';
+import { isMkfResults, blockProgress } from '../utils/mkf';
+import MkfSheet from '../components/MkfSheet.vue';
+import MkfEvaluation from '../components/MkfEvaluation.vue';
 import AssignDiagnosticModal from '../components/AssignDiagnosticModal.vue';
 
 const pageStore = usePageStore();
@@ -3920,7 +3939,13 @@ const dirScores = (b) =>
 const dirAnswers = (b) =>
   (Array.isArray(b?.results?.answers) ? b.results.answers : []).filter((x) => x && x.label && x.value);
 
+const effLabel = (ev) => `${ev.effective ? 'курс результативен' : 'курс нерезультативен'} (K = ${ev.K})`;
+
 const dirScore = (b) => {
+  if (isMkfResults(b?.results)) {
+    const p = blockProgress(b.profileKey, b.results, b.results.ageGroup);
+    return p.total ? { value: String(p.filled), unit: ` / ${p.total} МКФ` } : null;
+  }
   const v = averageScore(b?.results);
   if (v != null) return { value: v.toFixed(1).replace('.', ','), unit: ' / 4' };
   const sc = dirScores(b);

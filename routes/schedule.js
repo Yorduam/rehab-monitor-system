@@ -12,10 +12,16 @@ import {
   Direction
 } from '../models/index.js';
 import { getRecipientReadiness, findRecipientSlotConflict } from '../services/recipientReadiness.js';
+import { buildMkfProtocol, protocolFileName } from '../services/mkfProtocol.js';
+import { ageAt } from '../src/utils/consentRules.js';
+import {
+  KIND_LABELS, KIND_TITLES, categoriesFor, isMkfResults, sanitizeMkfResults, completionErrors,
+  blockProgress, ageGroupOf, ageGroupLabel, buildEvaluation, mergeScores, profileLabel
+} from '../src/utils/mkf.js';
 
 const router = express.Router();
 
-const RECIPIENT_ATTRS = ['id', 'firstName', 'lastName', 'middleName', 'photo', 'diagnosis'];
+const RECIPIENT_ATTRS = ['id', 'firstName', 'lastName', 'middleName', 'photo', 'diagnosis', 'birthDate'];
 const SPECIALIST_ATTRS = ['id', 'firstName', 'lastName', 'email', 'phone', 'cabinet', 'directionId'];
 const DIRECTION_ATTRS = ['id', 'name', 'profileKey'];
 
@@ -117,13 +123,69 @@ const VERDICTS = ['recommended', 'trial', 'rejected'];
 
 const OBSERVATION_KINDS = ['interim', 'final'];
 
-const KIND_LABELS = {
-  primary: 'Первичная',
-  interim: 'Промежуточная',
-  final: 'Итоговая'
-};
-
 const OBSERVATION_COOLDOWN_DAYS = 30;
+
+const date10 = (v) => String(v ?? '').slice(0, 10);
+const sessionKindOf = (s) => s?.kind || 'primary';
+
+const primaryIncludes = [{
+  model: DiagnosticAssignment,
+  as: 'assignments',
+  include: [
+    { model: Direction, as: 'direction', attributes: DIRECTION_ATTRS },
+    { model: User, as: 'specialist', attributes: SPECIALIST_ATTRS }
+  ]
+}];
+
+async function completedPrimaries(recipientIds) {
+  const ids = [...new Set(recipientIds.filter(Boolean))];
+  const map = new Map();
+  if (!ids.length) return map;
+  const rows = await DiagnosticSession.findAll({
+    where: { recipientId: { [Op.in]: ids }, kind: 'primary', status: 'completed' },
+    include: primaryIncludes,
+    order: [['date', 'ASC'], ['id', 'ASC']]
+  });
+  for (const s of rows) {
+    if (!map.has(s.recipientId)) map.set(s.recipientId, []);
+    map.get(s.recipientId).push(s);
+  }
+  return map;
+}
+
+function baselineOf(primary) {
+  if (!primary) return null;
+  const profiles = {};
+  let ageGroup = null;
+  for (const a of primary.assignments || []) {
+    const pk = a.direction?.profileKey;
+    if (!pk || a.blockStatus !== 'completed' || !isMkfResults(a.results)) continue;
+    ageGroup = ageGroup || a.results.ageGroup || null;
+    const prev = profiles[pk];
+    const name = a.specialist?.fullName || '';
+    profiles[pk] = {
+      scores: mergeScores([prev ? { format: a.results.format, scores: prev.scores } : null, a.results]),
+      goals: [...(prev?.goals || []), ...(a.results.goals || [])],
+      plannedSessions: (prev?.plannedSessions || 0) + (Number.isInteger(a.results.plannedSessions) ? a.results.plannedSessions : 0),
+      specialists: [...(prev?.specialists || []), name].filter(Boolean),
+      results: [...(prev?.results || []), a.results]
+    };
+  }
+  if (!Object.keys(profiles).length) return null;
+  return { sessionId: primary.id, date: date10(primary.date), ageGroup, profiles };
+}
+
+function contextFor(session, primariesByRecipient) {
+  const birth = session.recipient?.birthDate || null;
+  const age = birth ? ageAt(birth, date10(session.date)) : null;
+  if (sessionKindOf(session) === 'primary') {
+    return { age, ageGroup: ageGroupOf(age), baseline: null, primary: null };
+  }
+  const list = primariesByRecipient.get(session.recipientId) || [];
+  const primary = [...list].reverse().find((p) => p.id !== session.id && date10(p.date) <= date10(session.date)) || null;
+  const baseline = baselineOf(primary);
+  return { age, ageGroup: baseline?.ageGroup || ageGroupOf(age), baseline, primary };
+}
 
 const isObservation = (kind) => OBSERVATION_KINDS.includes(kind);
 
@@ -151,7 +213,7 @@ const STAGE_BY_PROFILE = {
 const REQUIRED_STAGES = [
   { key: 'psy', title: '01 Психолог + логопед' },
   { key: 'afk', title: '02 АФК' },
-  { key: 'soc', title: '03 Социокультурная' }
+  { key: 'soc', title: '03 Творческая диагностика' }
 ];
 
 function missingStages(assignments) {
@@ -171,10 +233,14 @@ function missingStages(assignments) {
 
 const today = () => new Date().toISOString().slice(0, 10);
 
-function serializeBlock(a, viewer) {
+function serializeBlock(a, viewer, ctx = null) {
   const mine = a.specialistUserId === viewer.id;
   const visible = mine || canSeeAllResults(viewer);
+  const profileKey = a.direction?.profileKey || null;
+  const mkf = !a.results || isMkfResults(a.results);
   return {
+    format: mkf ? 'mkf' : 'legacy',
+    progress: mkf && profileKey ? blockProgress(profileKey, a.results, ctx?.ageGroup ?? a.results?.ageGroup ?? null) : null,
     id: a.id,
     diagnosticSessionId: a.diagnosticSessionId,
     directionId: a.directionId,
@@ -364,20 +430,51 @@ function loadSession(id) {
   return DiagnosticSession.findByPk(id, { include: sessionIncludes });
 }
 
-function serializeSession(s, viewer) {
+async function viewsOf(sessions, viewer) {
+  const list = sessions.filter(Boolean);
+  const primaries = await completedPrimaries(
+    list.filter((s) => sessionKindOf(s) !== 'primary').map((s) => s.recipientId)
+  );
+  return list.map((s) => serializeSession(s, viewer, contextFor(s, primaries)));
+}
+
+const viewOf = async (session, viewer) => (await viewsOf([session], viewer))[0] || null;
+const viewById = async (id, viewer) => viewOf(await loadSession(id), viewer);
+
+function visibleBaseline(baseline, viewer, blocks) {
+  if (!baseline) return null;
+  const all = canSeeAllResults(viewer);
+  const own = new Set(blocks.filter((b) => b.isMine || b.canEdit).map((b) => b.profileKey));
+  const profiles = {};
+  for (const [pk, p] of Object.entries(baseline.profiles)) {
+    if (!all && !own.has(pk)) continue;
+    profiles[pk] = { scores: p.scores, goals: p.goals, plannedSessions: p.plannedSessions, specialists: p.specialists };
+  }
+  return { sessionId: baseline.sessionId, date: baseline.date, ageGroup: baseline.ageGroup, profiles };
+}
+
+function serializeSession(s, viewer, ctx = null) {
   const blocks = (s.assignments || [])
     .slice()
     .sort((a, b) => String(a.startTime || '').localeCompare(String(b.startTime || '')))
-    .map((a) => serializeBlock(a, viewer));
+    .map((a) => serializeBlock(a, viewer, ctx));
   const completed = blocks.filter((b) => b.blockStatus === 'completed').length;
   const observation = isObservation(s.kind);
   const missing = observation ? [] : missingStages(s.assignments || []);
+  const kind = sessionKindOf(s);
   return {
     id: s.id,
     recipientId: s.recipientId,
     recipient: s.recipient || null,
-    kind: s.kind || 'primary',
-    kindLabel: KIND_LABELS[s.kind] || KIND_LABELS.primary,
+    kind,
+    kindLabel: KIND_LABELS[kind] || KIND_LABELS.primary,
+    kindTitle: KIND_TITLES[kind] || KIND_TITLES.primary,
+    age: ctx?.age ?? null,
+    ageGroup: ctx?.ageGroup ?? null,
+    ageGroupLabel: ctx?.ageGroup ? ageGroupLabel(ctx.ageGroup) : '',
+    baseline: visibleBaseline(ctx?.baseline, viewer, blocks),
+    hasBaseline: !!ctx?.baseline,
+    canDownloadProtocol: canSeeAllResults(viewer) || canIssueConclusion(viewer),
     observation,
     date: s.date,
     reservedFrom: s.reservedFrom || null,
@@ -403,6 +500,7 @@ function serializeSession(s, viewer) {
           verdict: s.conclusion.verdict || null,
           summary: s.conclusion.summary,
           recommendations: s.conclusion.recommendations,
+          evaluation: s.conclusion.evaluation || null,
           authorId: s.conclusion.authorId,
           authorName: s.conclusion.author?.fullName || '',
           issuedAt: s.conclusion.issuedAt
@@ -481,7 +579,7 @@ router.post('/sessions', authMiddleware, roleMiddleware('admin', 'employee'), as
       createdBy: req.user.id
     });
 
-    res.status(201).json(serializeSession(await loadSession(created.id), req.user));
+    res.status(201).json(await viewById(created.id, req.user));
   } catch (err) {
     console.error(err);
     res.status(500).json({ message: 'Ошибка сервера' });
@@ -499,7 +597,7 @@ router.post('/sessions/observation', authMiddleware, roleMiddleware('teacher'), 
     }
     if (!isObservation(kind)) {
       await t.rollback();
-      return res.status(400).json({ message: 'Самостоятельно можно начать только промежуточную или итоговую диагностику' });
+      return res.status(400).json({ message: 'Самостоятельно можно начать только промежуточную или повторную (контрольную) диагностику' });
     }
 
     const specialist = await User.findByPk(req.user.id);
@@ -536,6 +634,20 @@ router.post('/sessions/observation', authMiddleware, roleMiddleware('teacher'), 
       return res.status(422).json({
         message: 'Сначала должна быть проведена первичная диагностика с заключением'
       });
+    }
+
+    if (kind === 'final') {
+      const ctx = contextFor(
+        { recipientId, kind, date: today(), recipient },
+        await completedPrimaries([recipientId])
+      );
+      if (!ctx.baseline) {
+        await t.rollback();
+        return res.status(422).json({
+          message: 'Первичная диагностика проведена в прежнем формате, не по МКФ, — повторную сравнивать не с чем. ' +
+                   'Сначала проведите первичную диагностику по МКФ.'
+        });
+      }
     }
 
     const previous = sessions.filter((s) => isObservation(s.kind) && s.status !== 'cancelled').pop() || null;
@@ -578,7 +690,7 @@ router.post('/sessions/observation', authMiddleware, roleMiddleware('teacher'), 
     }, { transaction: t });
 
     await t.commit();
-    res.status(201).json(serializeSession(await loadSession(session.id), req.user));
+    res.status(201).json(await viewById(session.id, req.user));
   } catch (err) {
     await t.rollback();
     console.error(err);
@@ -621,7 +733,7 @@ router.get('/sessions', authMiddleware, roleMiddleware('admin', 'employee', 'tea
       include: sessionIncludes,
       order: [['date', 'DESC'], ['id', 'DESC']]
     });
-    res.json(rows.map((s) => serializeSession(s, req.user)));
+    res.json(await viewsOf(rows, req.user));
   } catch (err) {
     console.error(err);
     res.status(500).json({ message: 'Ошибка сервера' });
@@ -646,8 +758,7 @@ router.get('/pool', authMiddleware, roleMiddleware('admin', 'employee', 'teacher
       order: [['date', 'ASC'], ['id', 'ASC']]
     });
 
-    const list = rows.map((s) => {
-      const view = serializeSession(s, req.user);
+    const list = (await viewsOf(rows, req.user)).map((view) => {
       view.claimedByMe = view.blocks.some((b) => b.specialistUserId === req.user.id);
       return view;
     });
@@ -662,7 +773,7 @@ router.get('/sessions/:id', authMiddleware, roleMiddleware('admin', 'employee', 
   try {
     const s = await loadSession(req.params.id);
     if (!s) return res.status(404).json({ message: 'Заявка не найдена' });
-    res.json(serializeSession(s, req.user));
+    res.json(await viewOf(s, req.user));
   } catch (err) {
     console.error(err);
     res.status(500).json({ message: 'Ошибка сервера' });
@@ -793,7 +904,7 @@ router.post('/sessions/:id/claim', authMiddleware, roleMiddleware('teacher'), as
     await t.commit();
     res.status(201).json({
       assignmentId: assignment.id,
-      session: serializeSession(await loadSession(session.id), req.user)
+      session: await viewById(session.id, req.user)
     });
   } catch (err) {
     await t.rollback();
@@ -850,7 +961,7 @@ router.post('/sessions/:id/join', authMiddleware, roleMiddleware('teacher'), asy
       await session.save();
     }
 
-    res.status(201).json(serializeSession(await loadSession(session.id), req.user));
+    res.status(201).json(await viewById(session.id, req.user));
   } catch (err) {
     console.error(err);
     res.status(500).json({ message: 'Ошибка сервера' });
@@ -913,7 +1024,7 @@ router.post('/sessions/:id/delegate', authMiddleware, roleMiddleware('teacher'),
       await session.save();
     }
 
-    res.status(201).json(serializeSession(await loadSession(session.id), req.user));
+    res.status(201).json(await viewById(session.id, req.user));
   } catch (err) {
     console.error(err);
     res.status(500).json({ message: 'Ошибка сервера' });
@@ -997,7 +1108,7 @@ router.patch('/assignments/:id/specialist', authMiddleware, async (req, res) => 
     assignment.directionId = specialist.directionId;
     await assignment.save();
 
-    res.json(serializeSession(await loadSession(session.id), req.user));
+    res.json(await viewById(session.id, req.user));
   } catch (err) {
     console.error(err);
     res.status(500).json({ message: 'Ошибка сервера' });
@@ -1033,6 +1144,91 @@ router.post('/sessions/:id/cancel', authMiddleware, roleMiddleware('admin', 'emp
   } catch (err) {
     console.error(err);
     res.status(500).json({ message: 'Ошибка сервера' });
+  }
+});
+
+async function evaluationContext(session) {
+  const full = await DiagnosticSession.findByPk(session.id, {
+    include: [{ model: Recipient, as: 'recipient', attributes: RECIPIENT_ATTRS }, ...primaryIncludes]
+  });
+  const ctx = contextFor(full, await completedPrimaries([full.recipientId]));
+  if (!ctx.baseline || !ctx.primary) {
+    return { error: { status: 422, message: 'Нет первичной диагностики по МКФ — эффективность курса посчитать не из чего' } };
+  }
+  const repeatBlocks = (full.assignments || []).filter((a) => a.blockStatus === 'completed' && isMkfResults(a.results));
+  const repeatProfiles = new Set(repeatBlocks.map((a) => a.direction?.profileKey));
+  const missingProfiles = Object.keys(ctx.baseline.profiles).filter((pk) => !repeatProfiles.has(pk));
+  const sessionsDoneAuto = await ScheduleEvent.count({
+    where: {
+      recipientId: full.recipientId,
+      type: 'lesson',
+      status: 'completed',
+      date: { [Op.between]: [date10(ctx.primary.date), date10(full.date)] }
+    }
+  });
+  return {
+    ctx,
+    primaryResults: Object.values(ctx.baseline.profiles).flatMap((p) => p.results),
+    repeatResults: repeatBlocks.map((a) => a.results),
+    missingProfiles,
+    sessionsDoneAuto
+  };
+}
+
+router.get('/sessions/:id/evaluation', authMiddleware, roleMiddleware('admin', 'employee', 'teacher'), async (req, res) => {
+  try {
+    if (!canIssueConclusion(req.user) && !canSeeAllResults(req.user)) {
+      return res.status(403).json({ message: 'Оценку эффективности видят те, кто выдаёт заключение или видит все результаты' });
+    }
+    const session = await DiagnosticSession.findByPk(req.params.id);
+    if (!session) return res.status(404).json({ message: 'Диагностика не найдена' });
+    if (sessionKindOf(session) !== 'final') {
+      return res.status(400).json({ message: 'Эффективность курса считается по повторной (контрольной) диагностике' });
+    }
+    const ec = await evaluationContext(session);
+    if (ec.error) return res.status(ec.error.status).json({ message: ec.error.message });
+    const { evaluation } = buildEvaluation({
+      primaryResults: ec.primaryResults,
+      repeatResults: ec.repeatResults,
+      input: {},
+      sessionsDoneAuto: ec.sessionsDoneAuto
+    });
+    res.set('Cache-Control', 'no-store');
+    res.json({
+      R: evaluation.R,
+      C: evaluation.C,
+      sessionsPlanned: evaluation.P.sessionsPlanned,
+      sessionsDoneAuto: ec.sessionsDoneAuto,
+      missingProfiles: ec.missingProfiles.map((key) => ({ key, label: profileLabel(key) })),
+      baselineDate: ec.ctx.baseline.date,
+      baselineSessionId: ec.ctx.baseline.sessionId
+    });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ message: 'Ошибка сервера' });
+  }
+});
+
+router.get('/sessions/:id/protocol', authMiddleware, roleMiddleware('admin', 'employee', 'teacher'), async (req, res) => {
+  try {
+    if (!canSeeAllResults(req.user) && !canIssueConclusion(req.user)) {
+      return res.status(403).json({ message: 'Протокол доступен тем, кто видит все результаты или выдаёт заключение' });
+    }
+    const session = await loadSession(req.params.id);
+    if (!session) return res.status(404).json({ message: 'Диагностика не найдена' });
+    if (session.status === 'cancelled') return res.status(409).json({ message: 'Диагностика отменена' });
+    const ctx = contextFor(session, await completedPrimaries([session.recipientId]));
+    const buffer = await buildMkfProtocol({ session, ctx });
+    const name = protocolFileName(session);
+    res.set({
+      'Content-Type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      'Content-Disposition': `attachment; filename="protocol.docx"; filename*=UTF-8''${encodeURIComponent(name)}`,
+      'Cache-Control': 'no-store'
+    });
+    res.send(buffer);
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ message: 'Не удалось сформировать протокол' });
   }
 });
 
@@ -1086,6 +1282,32 @@ router.post('/sessions/:id/conclusion', authMiddleware, async (req, res) => {
       }
     }
 
+    let evaluation = null;
+    if (sessionKindOf(session) === 'final') {
+      const ec = await evaluationContext(session);
+      if (ec.error) return res.status(ec.error.status).json({ message: ec.error.message });
+      const force = req.body.force === true && req.user.role === 'admin';
+      if (ec.missingProfiles.length && !force) {
+        return res.status(422).json({
+          message: 'Повторная диагностика не проведена по направлениям: ' +
+                   ec.missingProfiles.map(profileLabel).join(', ') +
+                   '. Без них реабилитационный эффект и достижение целей посчитаются неполно',
+          missingProfiles: ec.missingProfiles,
+          confirmable: req.user.role === 'admin'
+        });
+      }
+      const built = buildEvaluation({
+        primaryResults: ec.primaryResults,
+        repeatResults: ec.repeatResults,
+        input: req.body.evaluation || {},
+        sessionsDoneAuto: ec.sessionsDoneAuto
+      });
+      if (built.errors.length) {
+        return res.status(400).json({ message: 'Оценка эффективности: ' + built.errors.join('; '), field: 'evaluation' });
+      }
+      evaluation = built.evaluation;
+    }
+
     const recommendations = String(req.body.recommendations || '').trim() || null;
 
     const rawVerdict = String(req.body.verdict || '').trim();
@@ -1100,6 +1322,7 @@ router.post('/sessions/:id/conclusion', authMiddleware, async (req, res) => {
       existing.summary = summary;
       existing.recommendations = recommendations;
       if (rawVerdict) existing.verdict = rawVerdict;
+      if (evaluation) existing.evaluation = evaluation;
       existing.authorId = req.user.id;
       existing.issuedAt = new Date();
       await existing.save();
@@ -1110,6 +1333,7 @@ router.post('/sessions/:id/conclusion', authMiddleware, async (req, res) => {
         verdict: rawVerdict || null,
         summary,
         recommendations,
+        evaluation,
         authorId: req.user.id,
         issuedAt: new Date()
       });
@@ -1119,7 +1343,7 @@ router.post('/sessions/:id/conclusion', authMiddleware, async (req, res) => {
     session.closedAt = new Date();
     await session.save();
 
-    res.status(201).json(serializeSession(await loadSession(session.id), req.user));
+    res.status(201).json(await viewById(session.id, req.user));
   } catch (err) {
     console.error(err);
     res.status(500).json({ message: 'Ошибка сервера' });
@@ -1270,9 +1494,22 @@ router.get('/assignments/:id', authMiddleware, async (req, res) => {
       return res.status(403).json({ message: 'Доступ запрещён: это блок другого специалиста' });
     }
     const session = await sessionSummary(assignment, req.user);
+    const bc = await blockContext(assignment);
+    const base = bc.kind === 'primary' ? null : bc.ctx.baseline?.profiles?.[bc.profileKey] || null;
     res.json({
       assignment,
       session,
+      sheet: {
+        kind: bc.kind,
+        kindTitle: KIND_TITLES[bc.kind] || KIND_TITLES.primary,
+        profileKey: bc.profileKey,
+        ageGroup: isMkfResults(assignment.results) ? assignment.results.ageGroup || bc.ctx.ageGroup : bc.ctx.ageGroup,
+        ageGroupLabel: bc.ctx.ageGroup ? ageGroupLabel(bc.ctx.ageGroup) : '',
+        format: !assignment.results || isMkfResults(assignment.results) ? 'mkf' : 'legacy',
+        baseline: base ? { scores: base.scores, goals: base.goals, plannedSessions: base.plannedSessions } : null,
+        baselineDate: base ? bc.ctx.baseline.date : null,
+        locked: lockedReason(assignment, bc)
+      },
       canEdit: ownsAssignment(req.user, assignment),
       canViewAll: canSeeAllResults(req.user),
       canConclude: canIssueConclusion(req.user)
@@ -1283,6 +1520,63 @@ router.get('/assignments/:id', authMiddleware, async (req, res) => {
   }
 });
 
+async function blockContext(assignment) {
+  const direction = assignment.directionId
+    ? await Direction.findByPk(assignment.directionId, { attributes: DIRECTION_ATTRS })
+    : null;
+  const session = assignment.diagnosticSessionId
+    ? await DiagnosticSession.findByPk(assignment.diagnosticSessionId, {
+        include: [{ model: Recipient, as: 'recipient', attributes: RECIPIENT_ATTRS }]
+      })
+    : null;
+  const base = session || {
+    id: null,
+    recipientId: assignment.recipientId,
+    kind: 'primary',
+    date: assignment.date,
+    recipient: await Recipient.findByPk(assignment.recipientId, { attributes: RECIPIENT_ATTRS })
+  };
+  const kind = sessionKindOf(base);
+  const ctx = contextFor(base, kind === 'primary' ? new Map() : await completedPrimaries([base.recipientId]));
+  const profileKey = direction?.profileKey || null;
+  return {
+    session,
+    profileKey,
+    kind,
+    ctx,
+    baselineGoals: ctx.baseline?.profiles?.[profileKey]?.goals || []
+  };
+}
+
+function lockedReason(assignment, bc) {
+  if (bc.session?.status === 'completed') return 'Диагностика закрыта заключением — бланки зафиксированы';
+  if (bc.session?.status === 'cancelled') return 'Диагностика отменена';
+  if (assignment.blockStatus === 'completed') return 'Этап уже сдан — чтобы что-то изменить, верните его в работу';
+  return null;
+}
+
+function prepareResults(bc, raw) {
+  if (raw === null) return { results: null };
+  if (!bc.profileKey) {
+    return { status: 400, message: 'У блока не указано направление — бланк МКФ не к чему привязать' };
+  }
+  if (!isMkfResults(raw)) {
+    return { status: 409, message: 'Бланк устарел: диагностика теперь заполняется по МКФ. Обновите страницу' };
+  }
+  const { results, errors } = sanitizeMkfResults(bc.profileKey, raw, {
+    kind: bc.kind,
+    ageGroup: bc.ctx.ageGroup,
+    baselineGoals: bc.baselineGoals
+  });
+  if (errors.length) return { status: 400, message: errors[0], errors };
+  return { results };
+}
+
+function cleanComment(value) {
+  const text = String(value ?? '').trim();
+  return text ? text.slice(0, 4000) : null;
+}
+
 router.patch('/assignments/:id', authMiddleware, async (req, res) => {
   try {
     const assignment = await DiagnosticAssignment.findByPk(req.params.id);
@@ -1290,9 +1584,18 @@ router.patch('/assignments/:id', authMiddleware, async (req, res) => {
     if (!ownsAssignment(req.user, assignment)) {
       return res.status(403).json({ message: 'Можно редактировать только свой блок' });
     }
+    const bc = await blockContext(assignment);
+    const locked = lockedReason(assignment, bc);
+    if (locked) return res.status(409).json({ message: locked });
     const { results, comment } = req.body;
-    if (results !== undefined) assignment.results = results;
-    if (comment !== undefined) assignment.comment = comment;
+    if (results !== undefined) {
+      const prepared = prepareResults(bc, results);
+      if (prepared.message) {
+        return res.status(prepared.status).json({ message: prepared.message, errors: prepared.errors || [] });
+      }
+      assignment.results = prepared.results;
+    }
+    if (comment !== undefined) assignment.comment = cleanComment(comment);
     await assignment.save();
     res.json(assignment);
   } catch (err) {
@@ -1308,9 +1611,23 @@ router.post('/assignments/:id/complete', authMiddleware, async (req, res) => {
     if (!ownsAssignment(req.user, assignment)) {
       return res.status(403).json({ message: 'Можно завершать только свой этап' });
     }
+    const bc = await blockContext(assignment);
+    const locked = lockedReason(assignment, bc);
+    if (locked) return res.status(409).json({ message: locked });
     const { results, comment } = req.body;
-    if (results !== undefined) assignment.results = results;
-    if (comment !== undefined) assignment.comment = comment;
+    const prepared = prepareResults(bc, results !== undefined ? results : assignment.results);
+    if (prepared.message) {
+      return res.status(prepared.status).json({ message: prepared.message, errors: prepared.errors || [] });
+    }
+    if (!prepared.results) {
+      return res.status(422).json({ message: 'Бланк МКФ не заполнен' });
+    }
+    const problems = completionErrors(bc.profileKey, prepared.results, { kind: bc.kind, ageGroup: bc.ctx.ageGroup });
+    if (problems.length) {
+      return res.status(422).json({ message: 'Бланк заполнен не полностью: ' + problems[0], errors: problems });
+    }
+    assignment.results = prepared.results;
+    if (comment !== undefined) assignment.comment = cleanComment(comment);
     assignment.blockStatus = 'completed';
     assignment.completedAt = new Date();
     await assignment.save();
@@ -1334,6 +1651,15 @@ router.post('/assignments/:id/reopen', authMiddleware, async (req, res) => {
     if (!assignment) return res.status(404).json({ message: 'Назначение не найдено' });
     if (!ownsAssignment(req.user, assignment)) {
       return res.status(403).json({ message: 'Доступ запрещён' });
+    }
+    if (assignment.diagnosticSessionId) {
+      const session = await DiagnosticSession.findByPk(assignment.diagnosticSessionId, { attributes: ['id', 'status'] });
+      if (session?.status === 'completed') {
+        return res.status(409).json({ message: 'Диагностика закрыта заключением — бланки зафиксированы' });
+      }
+      if (session?.status === 'cancelled') {
+        return res.status(409).json({ message: 'Диагностика отменена' });
+      }
     }
     assignment.blockStatus = 'assigned';
     assignment.completedAt = null;

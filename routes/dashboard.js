@@ -7,7 +7,7 @@ import {
   DiagnosticSession, DiagnosticConclusion, RecipientScanDoc, DocType,
   RecipientDraft, LegalRepresentative
 } from '../models/index.js';
-import { DIAGNOSTIC_BLOCKS } from '../src/utils/diagnosticBlocks.js';
+import { blockProgress, isMkfResults, ageGroupAt } from '../src/utils/mkf.js';
 import { summarizeDraft } from '../src/utils/recipientDraft.js';
 import { hasGrant, loadGrants } from '../services/dataAccess.js';
 import {
@@ -211,14 +211,11 @@ const eventState = (event, todayStr, nowMin) => {
 };
 
 const progressOf = (assignment) => {
-  const block = DIAGNOSTIC_BLOCKS[assignment.direction?.profileKey || ''];
-  const criteria = assignment.results?.criteria || {};
-  let filled = 0;
-  for (const c of block?.criteria || []) {
-    const v = criteria[c.id];
-    if (v !== null && v !== undefined && v !== '') filled += 1;
-  }
-  return { filled, total: block?.criteria.length || 0 };
+  const profileKey = assignment.direction?.profileKey || '';
+  if (!profileKey) return { filled: 0, total: 0 };
+  const ageGroup = assignment.results?.ageGroup
+    || (assignment.recipient?.birthDate ? ageGroupAt(assignment.recipient.birthDate, dateOnly(assignment.date) || undefined) : null);
+  return blockProgress(profileKey, assignment.results, ageGroup);
 };
 
 const eventTitle = (event) =>
@@ -235,7 +232,7 @@ router.get('/teacher', authMiddleware, roleMiddleware('admin', 'employee', 'teac
     const nowMin = now.getHours() * 60 + now.getMinutes();
 
     const notCancelled = { [Op.ne]: 'cancelled' };
-    const recipientAttrs = ['id', 'firstName', 'middleName', 'lastName'];
+    const recipientAttrs = ['id', 'firstName', 'middleName', 'lastName', 'birthDate'];
 
     const [todayEvents, assignments, groups, eventRecipientRows, unmarked] = await Promise.all([
       ScheduleEvent.findAll({
@@ -708,9 +705,12 @@ router.get('/employee-alerts', authMiddleware, roleMiddleware('admin', 'employee
 
 const blockTouched = (a) => {
   if (a.blockStatus === 'completed') return true;
-  const crit = a.results?.criteria;
-  if (!crit || typeof crit !== 'object') return false;
-  return Object.values(crit).some((v) => v !== null && v !== undefined && v !== '');
+  const r = a.results;
+  if (!r || typeof r !== 'object') return false;
+  const values = isMkfResults(r)
+    ? [...Object.values(r.scores || {}), ...(r.goals || []).map((g) => g.text), r.comment]
+    : Object.values(r.criteria || {});
+  return values.some((v) => v !== null && v !== undefined && v !== '');
 };
 
 const NO_SHOW_GRACE_MIN = 60;
@@ -729,7 +729,7 @@ const KIND_LABELS = {
   primary: 'Первичная диагностика',
   repeat: 'Повторная диагностика',
   interim: 'Промежуточная диагностика',
-  final: 'Итоговая диагностика'
+  final: 'Повторная (контрольная) диагностика'
 };
 
 const fmtRuFull = (v) => {
