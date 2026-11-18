@@ -180,9 +180,9 @@
           </div>
 
           <div class="t-chip-filter-wrap" @click.stop>
-            <button class="t-chip-filter" :class="{ active: !!filterCuratorName }" @click="toggleFilterMenu('curator')">
-              <span>{{ filterCuratorName || 'Куратор' }}</span>
-              <svg v-if="!filterCuratorName" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+            <button class="t-chip-filter" :class="{ active: !!filterCurator }" @click="toggleFilterMenu('curator')">
+              <span>{{ filterCurator?.name || 'Куратор' }}</span>
+              <svg v-if="!filterCurator" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
               <span v-else class="t-chip-filter-clear" role="button" tabindex="0" aria-label="Сбросить фильтр по куратору" @click.stop="clearFilter('curator')" @keydown.enter.prevent="clearFilter('curator')">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
               </span>
@@ -191,13 +191,13 @@
               <button v-if="!curatorOptions.length" class="t-filter-menu-empty" disabled>Нет данных</button>
               <button
                 v-for="c in curatorOptions"
-                :key="c"
+                :key="c.id"
                 class="t-filter-menu-item"
-                :class="{ active: filterCuratorName === c }"
+                :class="{ active: filterCurator?.id === c.id }"
                 role="menuitemradio"
-                :aria-checked="filterCuratorName === c"
+                :aria-checked="filterCurator?.id === c.id"
                 @click="selectCuratorFilter(c)"
-              >{{ c }}</button>
+              >{{ c.name }}</button>
             </div>
           </div>
         </div>
@@ -654,10 +654,14 @@
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>
                     {{ touchedAgo(d) }}
                   </span>
+                  <span v-if="d.editingByName" class="t-draft-fact t-draft-busy">
+                    <span class="t-draft-busy-dot" aria-hidden="true"></span>
+                    сейчас заполняет {{ d.editingByName }}
+                  </span>
                 </div>
                 <div class="t-draft-actions">
-                  <button class="t-btn t-btn-secondary" @click.stop="removeDraft(d)">Удалить</button>
-                  <button class="t-btn t-btn-primary" @click.stop="continueDraft(d)">Продолжить</button>
+                  <button class="t-btn t-btn-secondary" :disabled="!!d.editingByName" @click.stop="removeDraft(d)">Удалить</button>
+                  <button class="t-btn t-btn-primary" :disabled="!!d.editingByName" :title="d.editingByName ? `Черновик открыт у ${d.editingByName}` : ''" @click.stop="continueDraft(d)">Продолжить</button>
                 </div>
               </div>
 
@@ -1000,7 +1004,8 @@ const sortMenuOpen    = ref(false);
 const openFilterMenu  = ref(null);
 const filterGroupId   = ref(null);
 const filterDiagnosisVal = ref(null);
-const filterCuratorName  = ref(null);
+const filterCurator      = ref(null);
+const filterOptions      = ref({ diagnoses: [], curators: [] });
 
 const sortOptions = [
   { value: 'schedule',  label: 'По расписанию', hint: 'сегодня и завтра первыми', icon: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>' },
@@ -1033,7 +1038,6 @@ const pluralRecipients = (n) => {
   return 'реабилитантов';
 };
 
-const curatorNameOf = (r) => r.group?.curatorUser?.fullName || '';
 
 const myGroupIds = computed(() => {
   const u = authStore.user;
@@ -1054,14 +1058,8 @@ const todayList     = computed(() => recipients.value.filter(r => r.attendsToday
 const tomorrowList  = computed(() => recipients.value.filter(r => r.attendsTomorrow));
 
 const groupOptions = computed(() => groupsList.value.map(g => ({ id: g.id, name: g.name })));
-const diagnosisOptions = computed(() =>
-  [...new Set(recipients.value.flatMap(r => splitDiagnoses(r.diagnosis)))]
-    .sort((a, b) => a.localeCompare(b, 'ru'))
-);
-const curatorOptions = computed(() =>
-  [...new Set(recipients.value.map(curatorNameOf).filter(Boolean))]
-    .sort((a, b) => a.localeCompare(b, 'ru'))
-);
+const diagnosisOptions = computed(() => filterOptions.value.diagnoses);
+const curatorOptions = computed(() => filterOptions.value.curators);
 
 const DIAG_TAGS_MAX = 2;
 const diagnosisTags = (r) => splitDiagnoses(r.diagnosis).slice(0, DIAG_TAGS_MAX);
@@ -1073,9 +1071,6 @@ const groupLabel = computed(() => {
 
 const baseFiltered = computed(() => {
   let list = recipients.value;
-  if (filterGroupId.value != null)   list = list.filter(r => r.groupId === filterGroupId.value);
-  if (filterDiagnosisVal.value)      list = list.filter(r => splitDiagnoses(r.diagnosis).includes(filterDiagnosisVal.value));
-  if (filterCuratorName.value)       list = list.filter(r => curatorNameOf(r) === filterCuratorName.value);
   switch (activeFilter.value) {
     case 'today':     list = list.filter(r => r.attendsToday); break;
     case 'tomorrow':  list = list.filter(r => r.attendsTomorrow); break;
@@ -1224,14 +1219,15 @@ const selectSort = (mode) => {
 };
 
 const toggleFilterMenu = (type) => { openFilterMenu.value = openFilterMenu.value === type ? null : type; sortMenuOpen.value = false; };
-const selectGroupFilter     = (id)   => { filterGroupId.value = id; openFilterMenu.value = null; };
-const selectDiagnosisFilter = (val)  => { filterDiagnosisVal.value = val; openFilterMenu.value = null; };
-const selectCuratorFilter   = (name) => { filterCuratorName.value = name; openFilterMenu.value = null; };
+const reloadFiltered = () => { openFilterMenu.value = null; page.value = 1; loadRecipients(); };
+const selectGroupFilter     = (id)  => { filterGroupId.value = id; reloadFiltered(); };
+const selectDiagnosisFilter = (val) => { filterDiagnosisVal.value = val; reloadFiltered(); };
+const selectCuratorFilter   = (c)   => { filterCurator.value = c; reloadFiltered(); };
 const clearFilter = (type) => {
   if (type === 'group')     filterGroupId.value = null;
   if (type === 'diagnosis') filterDiagnosisVal.value = null;
-  if (type === 'curator')   filterCuratorName.value = null;
-  openFilterMenu.value = null;
+  if (type === 'curator')   filterCurator.value = null;
+  reloadFiltered();
 };
 
 const toggleSelect = (id) => {
@@ -1298,6 +1294,7 @@ const confirmDelete = async (reason) => {
     if (removed.length) {
       selectedIds.value = selectedIds.value.filter((id) => !removed.includes(id));
       await loadRecipients();
+      loadFilterOptions();
     }
     deleteBusy.value = false;
   }
@@ -1321,6 +1318,7 @@ const onRecipientSaved = (createdRecipient) => {
   showWizard.value = false;
   openDraftId.value = null;
   loadRecipients();
+  loadFilterOptions();
   if (canSeeDrafts.value) loadDrafts();
   const id = createdRecipient?.id ?? null;
   if (id) {
@@ -1415,6 +1413,10 @@ const missingNames = (s) => {
 };
 
 const continueDraft = (d) => {
+  if (d.editingByName) {
+    alert(`Этот черновик сейчас заполняет ${d.editingByName}. Откройте его, когда коллега закончит.`);
+    return;
+  }
   openDraftId.value = d.id;
   showWizard.value = true;
 };
@@ -1460,7 +1462,9 @@ const loadRecipients = async () => {
       limit:     limit.value,
       search:    search.value || undefined,
       sort:      SERVER_SORTS.has(sortMode.value) ? sortMode.value : undefined,
-      diagnosis: filterDiagnosis.value !== 'all' ? filterDiagnosis.value : undefined
+      diagnosis: filterDiagnosisVal.value || (filterDiagnosis.value !== 'all' ? filterDiagnosis.value : undefined),
+      groupId:   filterGroupId.value ?? undefined,
+      curatorId: filterCurator.value?.id ?? undefined
     };
     const res = await api.get('/recipients', { params });
     recipients.value = res.data.data;
@@ -1481,6 +1485,16 @@ const loadGroups = async () => {
   } catch (err) { console.error(err); }
 };
 
+const loadFilterOptions = async () => {
+  try {
+    const { data } = await api.get('/recipients/filter-options');
+    filterOptions.value = {
+      diagnoses: Array.isArray(data?.diagnoses) ? data.diagnoses : [],
+      curators: Array.isArray(data?.curators) ? data.curators : []
+    };
+  } catch (err) { console.error(err); }
+};
+
 const onSearchInput  = () => { clearTimeout(searchTimeout); searchTimeout = setTimeout(() => { page.value = 1; loadRecipients(); }, 300); };
 const onFilterChange = () => { page.value = 1; loadRecipients(); };
 const changePage     = (p) => { page.value = p;    loadRecipients(); };
@@ -1492,6 +1506,7 @@ const resetForm = () => ({
 });
 const openAddModal = () => {
   if (!canCreateRecipient.value) return;
+  openDraftId.value = null;
   showWizard.value = true;
 };
 const editRecipient = (r) => {
@@ -1502,6 +1517,7 @@ const saveRecipient = async () => {
     const fio = [form.value.lastName, form.value.firstName].filter(Boolean).join(' ').trim();
     await api.put(`/recipients/${editId.value}`, { groupId: form.value.groupId });
     await loadRecipients();
+    loadFilterOptions();
     closeModal();
     notifySaved(fio ? `Изменения сохранены: ${fio}` : 'Изменения сохранены');
   } catch (err) {
@@ -1552,6 +1568,7 @@ watch(() => pageStore.params?.tab, applyTabParam);
 const applyActionParam = () => {
   if (pageStore.params?.action !== 'new') return;
   if (showWizard.value) return;
+  openDraftId.value = null;
   showWizard.value = true;
 };
 watch(() => pageStore.params?.action, applyActionParam);
@@ -1560,6 +1577,7 @@ onMounted(() => {
   document.documentElement.style.setProperty('--bg-app', '#F7F4ED');
   loadRecipients();
   loadGroups();
+  loadFilterOptions();
   applyTabParam();
   applyActionParam();
   if (canSeeDrafts.value && activeTab.value !== 'drafts') loadDrafts();
@@ -1787,6 +1805,8 @@ onUnmounted(() => {
 }
 .t-draft-fact { display: inline-flex; align-items: center; gap: 0.375rem; }
 .t-draft-fact svg { width: 0.875rem; height: 0.875rem; flex: 0 0 0.875rem; opacity: .75; }
+.t-draft-busy { color: #A8661F; font-weight: 600; }
+.t-draft-busy-dot { width: 0.5rem; height: 0.5rem; border-radius: 50%; background: #D08E3B; box-shadow: 0 0 0 3px rgba(208, 142, 59, .2); }
 .t-draft-actions { display: flex; gap: 0.5rem; }
 
 .t-btn {

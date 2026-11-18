@@ -13,6 +13,7 @@ const RecipientScanDoc = sequelize.define('RecipientScanDoc', {
   sizeBytes: { type: DataTypes.BIGINT.UNSIGNED, allowNull: false },
   checksum_sha256: { type: DataTypes.CHAR(64), allowNull: false },
   fileData: { type: DataTypes.BLOB('long'), allowNull: true },
+  rotation: { type: DataTypes.SMALLINT, allowNull: false, defaultValue: 0 },
 
   issuedAt: { type: DataTypes.DATEONLY, allowNull: true },
   validUntil: { type: DataTypes.DATEONLY, allowNull: true },

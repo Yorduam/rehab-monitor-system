@@ -203,7 +203,7 @@
                           </button>
                         </span>
                       </template>
-                      <span v-else class="kv-text">{{ [doc?.docType, doc?.docSeries, doc?.docNumber].filter(Boolean).join(' ') || '—' }}</span>
+                      <span v-else class="kv-text">{{ [docTypeLabel, doc?.docSeries, doc?.docNumber].filter(Boolean).join(' ') || '—' }}</span>
                     </dd>
                   </div>
                   <div class="kv">
@@ -464,7 +464,7 @@
               </div>
 
               <dl class="kv-grid">
-                <div class="kv"><dt class="kv-key">Тип документа</dt><dd class="kv-val"><span class="kv-text">{{ doc?.docType || '—' }}</span></dd></div>
+                <div class="kv"><dt class="kv-key">Тип документа</dt><dd class="kv-val"><span class="kv-text">{{ docTypeLabel || '—' }}</span></dd></div>
 
                 <div class="kv" :class="{ 'is-secret': isLocked('passport') }">
                   <dt class="kv-key">Серия / номер</dt>
@@ -602,7 +602,7 @@
             <div class="card-body">
               <dl class="kv-grid">
                 <div class="kv kv-full"><dt class="kv-key">Целевая реабилитационная группа (ЦРГ)</dt><dd class="kv-val"><span class="kv-text"><span v-if="recipient.crgMain?.code" class="code">{{ recipient.crgMain.code }}</span>{{ recipient.crgMain?.name || crgText }}</span></dd></div>
-                <div class="kv kv-full"><dt class="kv-key">Тип документа</dt><dd class="kv-val"><span class="kv-text">{{ doc?.docType || '—' }}</span></dd></div>
+                <div class="kv kv-full"><dt class="kv-key">Тип документа</dt><dd class="kv-val"><span class="kv-text">{{ docTypeLabel || '—' }}</span></dd></div>
               </dl>
 
               <div v-if="isLocked('medical')" class="pd-note" style="margin-top:.75rem;">
@@ -1530,9 +1530,13 @@
                 <span class="du-key">СНИЛС</span>
                 <input v-model="docForm.snils" class="du-input" placeholder="000-000-000 00" />
               </label>
+              <label class="du-check du-field-full" :class="{ 'is-off': docForm.docType === 'Паспорт' }">
+                <input type="checkbox" v-model="docForm.docForeign" :disabled="docForm.docType === 'Паспорт'" />
+                <span>Свидетельство выдано за рубежом — серии может не быть, номер как в документе</span>
+              </label>
               <label class="du-field">
                 <span class="du-key">Серия</span>
-                <input v-model="docForm.docSeries" class="du-input" />
+                <input v-model="docForm.docSeries" class="du-input" :placeholder="docForm.docForeign ? 'Нет' : ''" />
               </label>
               <label class="du-field">
                 <span class="du-key">Номер</span>
@@ -1839,8 +1843,12 @@
               <label class="du-field"><span class="du-key">СНИЛС</span>
                 <input v-model="cardForm.snils" class="du-input" :disabled="isLocked('passport')" placeholder="000-000-000 00" />
               </label>
+              <label class="du-check du-field-full" :class="{ 'is-off': cardForm.docType === 'Паспорт' }">
+                <input type="checkbox" v-model="cardForm.docForeign" :disabled="cardForm.docType === 'Паспорт'" />
+                <span>Свидетельство выдано за рубежом — серии может не быть, номер как в документе</span>
+              </label>
               <label class="du-field"><span class="du-key">Серия</span>
-                <input v-model="cardForm.docSeries" class="du-input" :disabled="isLocked('passport')" />
+                <input v-model="cardForm.docSeries" class="du-input" :disabled="isLocked('passport')" :placeholder="cardForm.docForeign ? 'Нет' : ''" />
               </label>
               <label class="du-field"><span class="du-key">Номер</span>
                 <input v-model="cardForm.docNumber" class="du-input" :disabled="isLocked('passport')" />
@@ -2188,13 +2196,25 @@
                 {{ scanView.name }}<template v-if="scanView.size"> · {{ formatSize(scanView.size) }}</template><template v-if="scanView.uploadedAt"> · загружено {{ formatDate(scanView.uploadedAt) }}</template>
               </p>
             </div>
-            <button type="button" class="icon-btn icon-btn-sm" aria-label="Закрыть" @click="closeScanView">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-            </button>
+            <div class="sv-tools">
+              <template v-if="scanView.kind === 'image'">
+                <button type="button" class="icon-btn icon-btn-sm" title="Повернуть влево" aria-label="Повернуть скан влево" @click="rotateScan(-90)">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 2v6h6"/><path d="M3.5 13a9 9 0 1 0 2.6-7.4L3 8"/></svg>
+                </button>
+                <button type="button" class="icon-btn icon-btn-sm" title="Повернуть вправо" aria-label="Повернуть скан вправо" @click="rotateScan(90)">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 2v6h-6"/><path d="M20.5 13a9 9 0 1 1-2.6-7.4L21 8"/></svg>
+                </button>
+              </template>
+              <button type="button" class="icon-btn icon-btn-sm" aria-label="Закрыть" @click="closeScanView">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+              </button>
+            </div>
           </div>
 
-          <div class="modal-body sv-body">
-            <img v-if="scanView.kind === 'image'" :src="scanView.url" class="sv-img" :alt="scanView.title" />
+          <div ref="svBodyEl" class="modal-body sv-body">
+            <div v-if="scanView.kind === 'image'" class="sv-stage" :class="{ 'is-turned': scanQuarterTurn }" :style="scanImgBox.wrap">
+              <img :src="scanView.url" class="sv-img" :alt="scanView.title" :style="scanImgBox.img" @load="onScanImgLoad" />
+            </div>
             <iframe v-else-if="scanView.kind === 'pdf'" :src="scanView.url" class="sv-frame" :title="scanView.title"></iframe>
             <div v-else class="sv-none">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
@@ -2447,6 +2467,10 @@ const consentNotice = computed(() => {
 });
 const consentMissingText = computed(() => (consentState.value?.missing || []).join('; '));
 const passportNeeded = computed(() => (age.value ?? 0) >= 14 && doc.value?.docType === 'Свидетельство');
+const docTypeLabel = computed(() => {
+  const type = doc.value?.docType || '';
+  return type === 'Свидетельство' && doc.value?.docForeign ? 'Свидетельство (иностранное)' : type;
+});
 
 const docTypeForAge = (years) => (years == null ? null : (years >= 14 ? 'Паспорт' : 'Свидетельство'));
 const requiredDocType = computed(() => docTypeForAge(age.value));
@@ -2710,7 +2734,7 @@ const loadReadiness = async () => {
 };
 
 const DOC_FORM_FIELDS = [
-  'docType', 'docSeries', 'docNumber', 'docIssuer', 'docIssuerDate', 'snils',
+  'docType', 'docForeign', 'docSeries', 'docNumber', 'docIssuer', 'docIssuerDate', 'snils',
   'mseIssueDate', 'mseValidDate', 'mseIndefinite', 'regAddress', 'factAddress', 'factSameReg',
   'educationPlace', 'specialNote'
 ];
@@ -2720,6 +2744,7 @@ const FIELD_LABELS = {
   legalCapacity: 'Дееспособность',
   guardianBasis: 'Основание полномочий представителя',
   docType: 'Тип документа',
+  docForeign: 'Иностранное свидетельство',
   docSeries: 'Серия',
   docNumber: 'Номер',
   docIssuer: 'Кем выдан',
@@ -2812,6 +2837,7 @@ const openDocUpdate = () => {
   }
   next.factSameReg = !!d.factSameReg;
   next.mseIndefinite = !!d.mseIndefinite;
+  next.docForeign = !!d.docForeign;
   docForm.value = next;
   docReason.value = '';
   reasonTouched.value = false;
@@ -2820,6 +2846,10 @@ const openDocUpdate = () => {
   docUpdateOpen.value = true;
   activeTab.value = 'profile';
 };
+
+watch(() => docForm.value.docType, (type) => {
+  if (type === 'Паспорт' && docForm.value.docForeign) docForm.value.docForeign = false;
+});
 
 const closeDocUpdate = () => {
   if (docSaving.value) return;
@@ -3042,8 +3072,97 @@ const isPdf = (s) =>
 
 const scanByCode = (code) => scans.value.find((s) => s.docTypeRef?.code === code) || null;
 
+const SCAN_ROTATIONS = [0, 90, 180, 270];
+const ROTATION_ROLES = ['admin', 'teacher', 'employee'];
+const svBodyEl = ref(null);
+const scanRotation = ref(0);
+const scanNatural = ref(null);
+const scanFit = ref({ cw: 0, maxH: Infinity, mobile: false });
+const scanQuarterTurn = computed(() => scanRotation.value % 180 !== 0);
+let rotationPending = null;
+let rotationTimer = null;
+let rotationNoticeShown = false;
+
+const measureScanStage = () => {
+  const el = svBodyEl.value;
+  if (!el) return;
+  const cs = getComputedStyle(el);
+  const cw = el.clientWidth - parseFloat(cs.paddingLeft || 0) - parseFloat(cs.paddingRight || 0);
+  const mobile = window.matchMedia('(max-width: 768px)').matches;
+  scanFit.value = { cw: Math.max(0, cw), maxH: mobile ? Infinity : window.innerHeight * 0.7, mobile };
+};
+
+const onScanImgLoad = (e) => {
+  scanNatural.value = { w: e.target.naturalWidth, h: e.target.naturalHeight };
+  measureScanStage();
+};
+
+const scanImgBox = computed(() => {
+  const turn = scanRotation.value;
+  if (!turn) return { wrap: null, img: null };
+  if (!scanQuarterTurn.value) return { wrap: null, img: { transform: 'rotate(180deg)' } };
+  const n = scanNatural.value;
+  const { cw, maxH, mobile } = scanFit.value;
+  if (!n?.w || !n?.h || !cw) return { wrap: { visibility: 'hidden' }, img: null };
+  const k = mobile ? cw / n.h : Math.min(cw / n.h, maxH / n.w, 1);
+  const w = n.w * k;
+  const h = n.h * k;
+  return {
+    wrap: { width: `${h}px`, height: `${w}px` },
+    img: {
+      position: 'absolute', left: '50%', top: '50%',
+      width: `${w}px`, height: `${h}px`, maxWidth: 'none', maxHeight: 'none',
+      transform: `translate(-50%, -50%) rotate(${turn}deg)`
+    }
+  };
+});
+
+const saveScanRotation = async () => {
+  if (rotationTimer) { clearTimeout(rotationTimer); rotationTimer = null; }
+  const job = rotationPending;
+  rotationPending = null;
+  if (!job) return;
+  try {
+    await api.patch(`/recipients/${recipientId}/scans/${job.id}/rotation`, { rotation: job.rotation });
+    const row = scanRows.value.find((s) => s.id === job.id);
+    if (row) row.rotation = job.rotation;
+    if (!rotationNoticeShown) {
+      rotationNoticeShown = true;
+      notify('Поворот сохранён — скан и дальше будет открываться так');
+    }
+  } catch (err) {
+    console.error('saveScanRotation', err);
+    notify(err?.response?.data?.message || 'Не удалось сохранить поворот скана');
+  }
+};
+
+const rotateScan = (delta) => {
+  const v = scanView.value;
+  if (!v || v.kind !== 'image') return;
+  scanRotation.value = (scanRotation.value + delta + 360) % 360;
+  measureScanStage();
+  if (!ROTATION_ROLES.includes(authStore.user?.role)) return;
+  rotationPending = { id: v.id, rotation: scanRotation.value };
+  if (rotationTimer) clearTimeout(rotationTimer);
+  rotationTimer = setTimeout(saveScanRotation, 500);
+};
+
+const onScanViewResize = () => { if (scanView.value) measureScanStage(); };
+watch(() => !!scanView.value, (open) => {
+  if (open) window.addEventListener('resize', onScanViewResize);
+  else window.removeEventListener('resize', onScanViewResize);
+});
+onUnmounted(() => {
+  window.removeEventListener('resize', onScanViewResize);
+  if (rotationPending) saveScanRotation();
+});
+
 const openScanView = (s) => {
   if (!s) return;
+  if (rotationPending) saveScanRotation();
+  const known = scanRows.value.find((r) => r.id === s.id) || s;
+  scanRotation.value = SCAN_ROTATIONS.includes(Number(known.rotation)) ? Number(known.rotation) : 0;
+  scanNatural.value = null;
   scanView.value = {
     id: s.id,
     url: scanFileUrl(s),
@@ -3054,7 +3173,10 @@ const openScanView = (s) => {
     uploadedAt: s.uploadedAt || null
   };
 };
-const closeScanView = () => { scanView.value = null; };
+const closeScanView = () => {
+  if (rotationPending) saveScanRotation();
+  scanView.value = null;
+};
 
 const downloadScan = async (v) => {
   if (!v?.id || scanDownloading.value) return;
@@ -4052,7 +4174,7 @@ const CARD_SECTIONS = [
 const SECTION_FIELDS = {
   person: ['photo', 'lastName', 'firstName', 'middleName', 'birthDate', 'telephone', 'email',
     'regAddress', 'factAddress', 'factSameReg', 'district', 'area', 'educationPlace'],
-  doc: ['docType', 'snils', 'docSeries', 'docNumber', 'docIssuer', 'docIssuerDate',
+  doc: ['docType', 'docForeign', 'snils', 'docSeries', 'docNumber', 'docIssuer', 'docIssuerDate',
     'mseIssueDate', 'mseValidDate', 'mseIndefinite', 'specialNote'],
   med: ['status', 'disableGroup', 'groupId', 'CRGMain', 'nozology', 'diagnosis'],
   rep: ['legalCapacity', 'guardianBasis']
@@ -4067,7 +4189,7 @@ const CARD_LABELS = {
   telephone: 'телефон', email: 'e-mail', regAddress: 'адрес регистрации',
   factAddress: 'адрес проживания', factSameReg: 'совпадение адресов',
   district: 'округ проживания', area: 'район', educationPlace: 'место обучения',
-  docType: 'тип документа', snils: 'СНИЛС', docSeries: 'серия документа',
+  docType: 'тип документа', docForeign: 'иностранное свидетельство', snils: 'СНИЛС', docSeries: 'серия документа',
   docNumber: 'номер документа', docIssuer: 'кем выдан документ',
   docIssuerDate: 'дата выдачи документа', mseIssueDate: 'дата выдачи МСЭ',
   mseValidDate: 'срок действия МСЭ', mseIndefinite: 'бессрочность МСЭ',
@@ -4125,6 +4247,7 @@ const cardSnapshot = () => {
     diagnosis: txt(r.diagnosis),
     nozology: idStr(r.nozology), groupId: idStr(r.groupId), CRGMain: idStr(r.CRGMain),
     docType: d.docType || 'Свидетельство',
+    docForeign: !!d.docForeign,
     docSeries: txt(d.docSeries), docNumber: txt(d.docNumber), docIssuer: txt(d.docIssuer),
     docIssuerDate: toInputDate(d.docIssuerDate), snils: txt(d.snils),
     mseIssueDate: toInputDate(d.mseIssueDate),
@@ -4170,6 +4293,9 @@ const cardAge = computed(() => {
   return birth ? recipientAge({ birthDate: birth }) : age.value;
 });
 const cardRequiredDocType = computed(() => docTypeForAge(cardAge.value));
+watch(() => cardForm.value?.docType, (type) => {
+  if (type === 'Паспорт' && cardForm.value?.docForeign) cardForm.value.docForeign = false;
+});
 const cardIncapacityLocked = computed(() => cardAge.value != null && cardAge.value < INCAPACITY_MIN_AGE);
 watch(cardIncapacityLocked, (locked) => {
   if (locked && cardForm.value?.legalCapacity === 'incapable') cardForm.value.legalCapacity = 'capable';
@@ -5298,7 +5424,9 @@ onUnmounted(() => {
   display: flex; align-items: center; gap: 0.5rem;
   font-size: 0.875rem; color: var(--ink); cursor: pointer;
 }
-.du-check input { width: 1rem; height: 1rem; accent-color: var(--sage-700); cursor: pointer; }
+.du-check input { width: 1rem; height: 1rem; flex: none; accent-color: var(--sage-700); cursor: pointer; }
+.du-check.is-off { color: var(--ink-muted); cursor: not-allowed; }
+.du-check.is-off input { cursor: not-allowed; }
 .du-reason {
   margin-top: 1rem; padding: 0.875rem 0.9375rem;
   background: var(--amber-50); border: 0.0625rem solid var(--amber-100); border-radius: var(--radius-md);
@@ -5371,6 +5499,9 @@ onUnmounted(() => {
 }
 .sv-box { width: min(56rem, 100%); display: flex; flex-direction: column; max-height: 92vh; }
 .sv-body { flex: 1; min-height: 0; display: flex; padding: 0 1.25rem 1rem; }
+.sv-tools { display: flex; gap: 0.375rem; flex: none; margin-left: auto; }
+.sv-stage { display: flex; justify-content: center; align-items: flex-start; width: 100%; min-width: 0; }
+.sv-stage.is-turned { display: block; position: relative; flex: none; margin: 0 auto; }
 .sv-img {
   display: block; margin: 0 auto; max-width: 100%; max-height: 70vh;
   object-fit: contain; border-radius: var(--radius-md); background: var(--paper-soft);

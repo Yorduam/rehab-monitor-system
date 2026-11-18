@@ -13,6 +13,7 @@ export const draftPersonFields = (form) => {
   const v = form || {};
 
   const noRep = v.lrNone === true;
+  const foreignDoc = v.rDocType === 'birth' && v.rDocForeign === true;
 
   const step1 = noRep ? [] : [
     { g: 'ФИО',               l: 'Фамилия',                         ok: isFilled(v.lrLast),               a: '#lr-last'  },
@@ -37,8 +38,8 @@ export const draftPersonFields = (form) => {
     ...(noRep
       ? [{ g: 'ФИО и дата рождения', l: 'Телефон', ok: str(v.rPhone).length === 18, a: '#r-phone' }]
       : []),
-    { g: 'Документ, удостоверяющий личность', l: 'Серия',       ok: v.rDocType === 'birth' ? isFilled(v.rDocSeries) : str(v.rDocSeries).length === 4, a: '#rd-ser' },
-    { g: 'Документ, удостоверяющий личность', l: 'Номер',       ok: str(v.rDocNum).length === 6, a: '#rd-num' },
+    { g: 'Документ, удостоверяющий личность', l: 'Серия',       ok: foreignDoc || (v.rDocType === 'birth' ? isFilled(v.rDocSeries) : str(v.rDocSeries).length === 4), a: '#rd-ser' },
+    { g: 'Документ, удостоверяющий личность', l: 'Номер',       ok: foreignDoc ? isFilled(v.rDocNum) : str(v.rDocNum).length === 6, a: '#rd-num' },
     { g: 'Документ, удостоверяющий личность', l: 'Дата выдачи', ok: isFilled(v.rDocDate),       a: '#rd-dt'  },
     { g: 'Документ, удостоверяющий личность', l: 'Кем выдан',   ok: isFilled(v.rDocIssuer),     a: '#rd-iss' },
     { g: 'Медицинские сведения', l: 'СНИЛС',                                 ok: str(v.rSnils).length === 14,    a: '#r-snils'            },
@@ -56,9 +57,21 @@ export const draftPersonFields = (form) => {
 
 export const PERSON_STEP_LABELS = ['Законный представитель', 'Данные реабилитанта'];
 
-export const readDraft = () => {
+export const draftStore = (userId) => {
+  const suffix = userId == null ? null : `:${userId}`;
+  return {
+    form: suffix ? DRAFT_KEY + suffix : DRAFT_KEY,
+    savedAt: suffix ? DRAFT_SAVED_AT_KEY + suffix : DRAFT_SAVED_AT_KEY,
+    serverId: suffix ? DRAFT_SERVER_ID_KEY + suffix : DRAFT_SERVER_ID_KEY,
+    filesDb: suffix ? DRAFT_FILES_DB + suffix : DRAFT_FILES_DB
+  };
+};
+
+export const LEGACY_DRAFT_STORE = draftStore(null);
+
+export const readDraft = (store) => {
   try {
-    const raw = localStorage.getItem(DRAFT_KEY);
+    const raw = localStorage.getItem(store.form);
     if (!raw) return null;
     const saved = JSON.parse(raw);
     return saved && typeof saved === 'object' ? saved : null;
@@ -67,71 +80,34 @@ export const readDraft = () => {
   }
 };
 
-export const readDraftSavedAt = () => {
+export const touchDraftSavedAt = (store) => {
+  try { localStorage.setItem(store.savedAt, new Date().toISOString()); } catch (e) {}
+};
+
+export const readDraftServerId = (store) => {
   try {
-    const raw = localStorage.getItem(DRAFT_SAVED_AT_KEY);
-    if (!raw) return null;
-    const t = Date.parse(raw);
-    return Number.isFinite(t) ? new Date(t) : null;
-  } catch (e) {
-    return null;
-  }
-};
-
-export const touchDraftSavedAt = () => {
-  try { localStorage.setItem(DRAFT_SAVED_AT_KEY, new Date().toISOString()); } catch (e) {}
-};
-
-export const forgetDraftSavedAt = () => {
-  try { localStorage.removeItem(DRAFT_SAVED_AT_KEY); } catch (e) {}
-};
-
-export const readDraftServerId = () => {
-  try {
-    const n = parseInt(localStorage.getItem(DRAFT_SERVER_ID_KEY), 10);
+    const n = parseInt(localStorage.getItem(store.serverId), 10);
     return Number.isFinite(n) && n > 0 ? n : null;
   } catch (e) {
     return null;
   }
 };
 
-export const rememberDraftServerId = (id) => {
-  try { localStorage.setItem(DRAFT_SERVER_ID_KEY, String(id)); } catch (e) {}
+export const rememberDraftServerId = (store, id) => {
+  try { localStorage.setItem(store.serverId, String(id)); } catch (e) {}
 };
 
-export const forgetDraftServerId = () => {
-  try { localStorage.removeItem(DRAFT_SERVER_ID_KEY); } catch (e) {}
+export const forgetDraftServerId = (store) => {
+  try { localStorage.removeItem(store.serverId); } catch (e) {}
 };
 
-export const countDraftFiles = () => new Promise((resolve) => {
-  if (typeof indexedDB === 'undefined') return resolve(0);
-  let req;
+export const forgetLocalDraft = (store) => {
   try {
-    req = indexedDB.open(DRAFT_FILES_DB);
-  } catch (e) {
-    return resolve(0);
-  }
-  let created = false;
-  req.onupgradeneeded = () => { created = true; };
-  req.onerror = () => resolve(0);
-  req.onsuccess = () => {
-    const db = req.result;
-    if (created || !db.objectStoreNames.contains(DRAFT_FILES_STORE)) {
-      try { db.close(); } catch (e) {}
-      try { indexedDB.deleteDatabase(DRAFT_FILES_DB); } catch (e) {}
-      return resolve(0);
-    }
-    try {
-      const tx = db.transaction(DRAFT_FILES_STORE, 'readonly');
-      const count = tx.objectStore(DRAFT_FILES_STORE).count();
-      count.onsuccess = () => { resolve(count.result || 0); db.close(); };
-      count.onerror = () => { resolve(0); db.close(); };
-    } catch (e) {
-      db.close();
-      resolve(0);
-    }
-  };
-});
+    localStorage.removeItem(store.form);
+    localStorage.removeItem(store.savedAt);
+    localStorage.removeItem(store.serverId);
+  } catch (e) {}
+};
 
 export const summarizeDraft = (draft, fileCount = 0) => {
   if (!draft) return null;

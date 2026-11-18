@@ -73,7 +73,7 @@
           <div v-else-if="!draft" class="card-body">
             <div class="dr-empty-t">Незаконченных карточек нет</div>
             <div class="dr-empty-s">
-              Если закрыть мастер регистрации на половине, начатая карточка появится здесь — и её можно будет дозаполнить, не вводя всё заново.
+              Если закрыть мастер регистрации на половине и сохранить черновик, начатая вами карточка появится здесь — и её можно будет дозаполнить, не вводя всё заново.
               <template v-if="draftsTotal">
                 У коллег такие карточки есть: {{ draftsTotal }} {{ plural(draftsTotal, 'штука', 'штуки', 'штук') }} в разделе
                 <button class="p-link" type="button" @click="openDraftsTab">«Черновики»</button>.
@@ -298,6 +298,7 @@
 
     <AddRecipientWizard
       v-if="draftWizardOpen"
+      :draft-id="draftCardId"
       @saved="onDraftSaved"
       @close="closeDraftWizard"
     />
@@ -310,7 +311,7 @@ import { usePageStore } from '../stores/page';
 import { notify } from '../utils/toast';
 import api from '../api';
 import AddRecipientWizard from '../components/AddRecipientWizard.vue';
-import { readDraft, readDraftSavedAt, countDraftFiles, summarizeDraft } from '../utils/recipientDraft';
+import { useAuthStore } from '../stores/auth';
 
 const PAGE_TITLES = {
   dashboard: 'Дашборд',
@@ -485,34 +486,34 @@ const initials = (name) => {
   return ((parts[0]?.[0] || '') + (parts[1]?.[0] || '')).toUpperCase() || '—';
 };
 
+const authStore = useAuthStore();
 const draft = ref(null);
 const draftSavedAt = ref(null);
 const draftLoading = ref(true);
 const draftWizardOpen = ref(false);
 const draftsTotal = ref(0);
+const draftCardId = ref(null);
+const draftBusyBy = ref('');
 
 const loadDraftCard = async () => {
-  draftLoading.value = true;
   try {
-    const raw = readDraft();
-    const files = raw ? await countDraftFiles() : 0;
-    draft.value = summarizeDraft(raw, files);
-    draftSavedAt.value = draft.value ? readDraftSavedAt() : null;
+    const { data } = await api.get('/recipients/drafts');
+    const list = data.data || [];
+    draftsTotal.value = data.total ?? list.length;
+    const me = authStore.user?.id;
+    const mine = list.find((d) => d.summary && (d.createdBy === me || d.updatedBy === me));
+    draft.value = mine ? mine.summary : null;
+    draftCardId.value = mine ? mine.id : null;
+    draftBusyBy.value = mine?.editingByName || '';
+    const t = mine ? Date.parse(mine.updatedAt || mine.createdAt || '') : NaN;
+    draftSavedAt.value = Number.isFinite(t) ? new Date(t) : null;
   } catch (e) {
-    console.error('draft:', e);
+    console.error('drafts:', e);
     draft.value = null;
+    draftCardId.value = null;
     draftSavedAt.value = null;
   } finally {
     draftLoading.value = false;
-  }
-};
-
-const loadDraftsTotal = async () => {
-  try {
-    const { data } = await api.get('/recipients/drafts');
-    draftsTotal.value = data.total ?? (data.data || []).length;
-  } catch (e) {
-    console.error('drafts:', e);
   }
 };
 
@@ -520,15 +521,21 @@ const openDraftsTab = () => {
   pageStore.setPage('recipients', 'Реабилитанты', { tab: 'drafts' });
 };
 
-const openDraftWizard = () => { draftWizardOpen.value = true; };
+const openDraftWizard = () => {
+  if (!draftCardId.value) return;
+  if (draftBusyBy.value) {
+    alert(`Этот черновик сейчас заполняет ${draftBusyBy.value}. Откройте его, когда коллега закончит.`);
+    return;
+  }
+  draftWizardOpen.value = true;
+};
 const closeDraftWizard = () => {
   draftWizardOpen.value = false;
   loadDraftCard();
-  loadDraftsTotal();
 };
 const onDraftSaved = () => {
   loadOverview();
-  loadDraftsTotal();
+  loadDraftCard();
 };
 
 const draftTitle = computed(() => {
@@ -580,7 +587,6 @@ onMounted(() => {
   document.documentElement.style.setProperty('--bg-app', '#F7F4ED');
   loadOverview();
   loadDraftCard();
-  loadDraftsTotal();
   refreshTimer = setInterval(loadOverview, 120000);
 });
 

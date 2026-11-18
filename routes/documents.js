@@ -53,7 +53,7 @@ router.get('/', authMiddleware, roleMiddleware('admin', 'teacher'), loadGrants, 
 });
 
 const DOC_FIELDS = [
-  'recipientId', 'docType', 'docSeries', 'docNumber', 'docIssuer', 'docIssuerDate',
+  'recipientId', 'docType', 'docForeign', 'docSeries', 'docNumber', 'docIssuer', 'docIssuerDate',
   'snils', 'mseIssueDate', 'mseValidDate', 'mseIndefinite', 'regAddress', 'factAddress',
   'factSameReg', 'district', 'area', 'educationPlace', 'specialNote'
 ];
@@ -63,6 +63,10 @@ function pickFields(body) {
   for (const key of DOC_FIELDS) {
     if (body[key] !== undefined) out[key] = body[key];
   }
+  if (out.docForeign !== undefined) {
+    out.docForeign = out.docForeign === true || out.docForeign === 'true' || out.docForeign === 1;
+  }
+  if (out.docType === 'Паспорт') out.docForeign = false;
   if (out.mseIndefinite !== undefined) {
     out.mseIndefinite = out.mseIndefinite === true || out.mseIndefinite === 'true' || out.mseIndefinite === 1;
     if (out.mseIndefinite) out.mseValidDate = null;

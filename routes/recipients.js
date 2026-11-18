@@ -16,6 +16,7 @@ import { getRecipientReadiness } from '../services/recipientReadiness.js';
 import { getEnrollmentState, generateEnrollmentDocument, getConsentState } from '../services/enrollmentDocs.js';
 import { ageAt, INCAPACITY_MIN_AGE } from '../src/utils/consentRules.js';
 import { summarizeDraft } from '../src/utils/recipientDraft.js';
+import { splitDiagnoses } from '../src/utils/diagnosisList.js';
 import { buildScanFileName } from '../services/scanFileName.js';
 import { readScan, sendScanFile, sniffMime, ALLOWED_SCAN_MIME, MAX_SCANS_PER_REQUEST } from '../services/fileGuard.js';
 import {
@@ -50,18 +51,6 @@ const detailInclude = [
 ];
 
 const likeEscape = (v) => String(v).replace(/[\\%_]/g, (c) => '\\' + c);
-
-const diagnosisWhere = (value) => {
-  const d = likeEscape(value);
-  return {
-    [Op.or]: [
-      { [Op.eq]: value },
-      { [Op.like]: `${d}\n%` },
-      { [Op.like]: `%\n${d}` },
-      { [Op.like]: `%\n${d}\n%` }
-    ]
-  };
-};
 
 const fmtDate = (d) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -208,6 +197,14 @@ const LIST_ORDERS = {
   recent: [['id', 'DESC']]
 };
 
+async function teacherRecipientIds(userId) {
+  const myEvents = await ScheduleEvent.findAll({
+    where: { specialistUserId: userId, status: { [Op.ne]: 'cancelled' } },
+    attributes: ['recipientId']
+  });
+  return [...new Set(myEvents.map((e) => e.recipientId).filter((v) => v != null))];
+}
+
 router.get('/', authMiddleware, loadGrants, async (req, res, next) => {
   try {
     const page = Math.max(1, parseInt(req.query.page) || 1);
@@ -216,6 +213,7 @@ router.get('/', authMiddleware, loadGrants, async (req, res, next) => {
     const search = req.query.search;
     const diagnosis = req.query.diagnosis;
     const groupId = req.query.groupId ? parseInt(req.query.groupId) : undefined;
+    const curatorId = req.query.curatorId ? parseInt(req.query.curatorId) : undefined;
 
     const where = {};
     if (search) {
@@ -226,18 +224,28 @@ router.get('/', authMiddleware, loadGrants, async (req, res, next) => {
         { middleName: { [Op.like]: like } }
       ];
     }
-    if (diagnosis && diagnosis !== 'all') where.diagnosis = diagnosisWhere(diagnosis);
-    if (groupId) where.groupId = groupId;
+    if (diagnosis && diagnosis !== 'all') {
+      const target = String(diagnosis).trim();
+      const candidates = await Recipient.findAll({
+        where: { diagnosis: { [Op.like]: `%${likeEscape(target)}%` } },
+        attributes: ['id', 'diagnosis']
+      });
+      const ids = candidates.filter((r) => splitDiagnoses(r.diagnosis).includes(target)).map((r) => r.id);
+      if (!ids.length) return res.json({ data: [], total: 0, page, limit, totalPages: 0 });
+      where.id = { [Op.in]: ids };
+    }
+    if (curatorId) {
+      const groups = await ReGroup.findAll({ where: { curatorUserId: curatorId }, attributes: ['id'] });
+      const ids = groups.map((g) => g.id).filter((id) => !groupId || id === groupId);
+      if (!ids.length) return res.json({ data: [], total: 0, page, limit, totalPages: 0 });
+      where.groupId = { [Op.in]: ids };
+    } else if (groupId) {
+      where.groupId = groupId;
+    }
 
     const teacherUserId = req.user.role === 'teacher' ? req.user.id : null;
     if (teacherUserId) {
-      const myEvents = await ScheduleEvent.findAll({
-        where: { specialistUserId: teacherUserId, status: { [Op.ne]: 'cancelled' } },
-        attributes: ['recipientId']
-      });
-      const myRecipientIds = [...new Set(
-        myEvents.map((e) => e.recipientId).filter((v) => v != null)
-      )];
+      const myRecipientIds = await teacherRecipientIds(teacherUserId);
       if (!myRecipientIds.length) {
         return res.json({ data: [], total: 0, page, limit, totalPages: 0 });
       }
@@ -255,6 +263,40 @@ router.get('/', authMiddleware, loadGrants, async (req, res, next) => {
     const data = await enrichRecipients(rows, teacherUserId, req);
 
     res.json({ data, total: count, page, limit, totalPages: Math.ceil(count / limit) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/filter-options', authMiddleware, async (req, res, next) => {
+  try {
+    const where = {};
+    if (req.user.role === 'teacher') {
+      const ids = await teacherRecipientIds(req.user.id);
+      if (!ids.length) return res.json({ diagnoses: [], curators: [] });
+      where.id = { [Op.in]: ids };
+    }
+    const rows = await Recipient.findAll({ where, attributes: ['diagnosis', 'groupId'] });
+    const diagnoses = [...new Set(rows.flatMap((r) => splitDiagnoses(r.diagnosis)))]
+      .sort((a, b) => a.localeCompare(b, 'ru'));
+    const groupIds = [...new Set(rows.map((r) => r.groupId).filter(Boolean))];
+    const groups = groupIds.length
+      ? await ReGroup.findAll({
+          where: { id: { [Op.in]: groupIds }, curatorUserId: { [Op.ne]: null } },
+          attributes: ['id', 'curatorUserId'],
+          include: [{ model: User, as: 'curatorUser', attributes: ['id', 'firstName', 'lastName', 'email', 'fullName'] }]
+        })
+      : [];
+    const curators = new Map();
+    for (const g of groups) {
+      if (g.curatorUser && !curators.has(g.curatorUserId)) {
+        curators.set(g.curatorUserId, { id: g.curatorUserId, name: g.curatorUser.fullName || g.curatorUser.email || `#${g.curatorUserId}` });
+      }
+    }
+    res.json({
+      diagnoses,
+      curators: [...curators.values()].sort((a, b) => a.name.localeCompare(b.name, 'ru'))
+    });
   } catch (err) {
     next(err);
   }
@@ -322,8 +364,31 @@ async function draftFileCounts(draftIds) {
   return counts;
 }
 
-function draftBrief(d, fileCount) {
+const DRAFT_EDIT_TTL_MS = 90 * 1000;
+
+const draftBusyWith = (draft, user) => {
+  if (!draft?.editingBy || !draft.editingAt || draft.editingBy === user?.id) return null;
+  const fresh = Date.now() - new Date(draft.editingAt).getTime() < DRAFT_EDIT_TTL_MS;
+  return fresh ? (draft.editingByName || 'другой сотрудник') : null;
+};
+
+const draftBusyReply = (res, name) => res.status(423).json({
+  code: 'draft-busy',
+  editingBy: name,
+  message: `Этот черновик сейчас заполняет ${name}. Откройте его, когда коллега закончит, — ` +
+    'иначе правки будут затирать друг друга.'
+});
+
+const holdDraft = (draftId, user) => RecipientDraft.update(
+  { editingBy: user.id, editingByName: personLabel(user), editingAt: new Date() },
+  { where: { id: draftId } }
+);
+
+const DRAFT_LOCK_ATTRS = ['id', 'createdBy', 'createdByName', 'editingBy', 'editingByName', 'editingAt'];
+
+function draftBrief(d, fileCount, viewer = null) {
   return {
+    editingByName: viewer ? draftBusyWith(d, viewer) : null,
     id: d.id,
     lastName: d.lastName,
     firstName: d.firstName,
@@ -364,7 +429,7 @@ router.get('/drafts', authMiddleware, roleMiddleware(...DRAFT_LIST_ROLES), async
     });
     const counts = await draftFileCounts(rows.map((r) => r.id));
 
-    res.json({ data: rows.map((r) => draftBrief(r, counts.get(r.id) || 0)), total: rows.length });
+    res.json({ data: rows.map((r) => draftBrief(r, counts.get(r.id) || 0, req.user)), total: rows.length });
   } catch (err) {
     next(err);
   }
@@ -374,6 +439,10 @@ router.get('/drafts/:draftId', authMiddleware, roleMiddleware(...DRAFT_EDIT_ROLE
   try {
     const draft = await RecipientDraft.findByPk(req.params.draftId);
     if (!draft) return res.status(404).json({ message: 'Черновик не найден' });
+
+    const busy = draftBusyWith(draft, req.user);
+    if (busy) return draftBusyReply(res, busy);
+    await holdDraft(draft.id, req.user);
 
     const scans = await RecipientDraftScan.findAll({
       where: { draftId: draft.id },
@@ -421,6 +490,9 @@ router.post('/drafts', authMiddleware, roleMiddleware(...DRAFT_EDIT_ROLES), asyn
       createdByName: who,
       updatedBy: req.user.id,
       updatedByName: who,
+      editingBy: req.user.id,
+      editingByName: who,
+      editingAt: now,
       createdAt: now,
       updatedAt: now
     });
@@ -435,6 +507,9 @@ router.put('/drafts/:draftId', authMiddleware, roleMiddleware(...DRAFT_EDIT_ROLE
   try {
     const draft = await RecipientDraft.findByPk(req.params.draftId);
     if (!draft) return res.status(404).json({ message: 'Черновик не найден' });
+
+    const busy = draftBusyWith(draft, req.user);
+    if (busy) return draftBusyReply(res, busy);
 
     const payload = req.body?.payload;
     const problem = validateDraftPayload(payload);
@@ -455,12 +530,16 @@ router.put('/drafts/:draftId', authMiddleware, roleMiddleware(...DRAFT_EDIT_ROLE
       }
     }
 
+    const now = new Date();
     await draft.update({
       ...draftColumns(payload),
       payload,
       updatedBy: req.user.id,
       updatedByName: personLabel(req.user),
-      updatedAt: new Date()
+      updatedAt: now,
+      editingBy: req.user.id,
+      editingByName: personLabel(req.user),
+      editingAt: now
     });
 
     const fileCount = await RecipientDraftScan.count({ where: { draftId: draft.id } });
@@ -472,9 +551,7 @@ router.put('/drafts/:draftId', authMiddleware, roleMiddleware(...DRAFT_EDIT_ROLE
 
 router.delete('/drafts/:draftId', authMiddleware, roleMiddleware(...DRAFT_EDIT_ROLES), async (req, res, next) => {
   try {
-    const draft = await RecipientDraft.findByPk(req.params.draftId, {
-      attributes: ['id', 'createdBy', 'createdByName']
-    });
+    const draft = await RecipientDraft.findByPk(req.params.draftId, { attributes: DRAFT_LOCK_ATTRS });
     if (!draft) return res.status(404).json({ message: 'Черновик не найден' });
 
     if (!canDeleteDraft(req.user, draft)) {
@@ -483,6 +560,9 @@ router.delete('/drafts/:draftId', authMiddleware, roleMiddleware(...DRAFT_EDIT_R
       });
     }
 
+    const busy = draftBusyWith(draft, req.user);
+    if (busy) return draftBusyReply(res, busy);
+
     await draft.destroy();
     res.json({ message: 'Черновик удалён' });
   } catch (err) {
@@ -490,10 +570,40 @@ router.delete('/drafts/:draftId', authMiddleware, roleMiddleware(...DRAFT_EDIT_R
   }
 });
 
+router.post('/drafts/:draftId/presence', authMiddleware, roleMiddleware(...DRAFT_EDIT_ROLES), async (req, res, next) => {
+  try {
+    const draft = await RecipientDraft.findByPk(req.params.draftId, { attributes: DRAFT_LOCK_ATTRS });
+    if (!draft) return res.status(404).json({ message: 'Черновик не найден', code: 'draft-gone' });
+
+    const busy = draftBusyWith(draft, req.user);
+    if (busy) return draftBusyReply(res, busy);
+
+    await holdDraft(draft.id, req.user);
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/drafts/:draftId/presence', authMiddleware, roleMiddleware(...DRAFT_EDIT_ROLES), async (req, res, next) => {
+  try {
+    await RecipientDraft.update(
+      { editingBy: null, editingByName: null, editingAt: null },
+      { where: { id: req.params.draftId, editingBy: req.user.id } }
+    );
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.post('/drafts/:draftId/scans', authMiddleware, roleMiddleware(...DRAFT_EDIT_ROLES), async (req, res, next) => {
   try {
-    const draft = await RecipientDraft.findByPk(req.params.draftId, { attributes: ['id', 'createdBy'] });
+    const draft = await RecipientDraft.findByPk(req.params.draftId, { attributes: DRAFT_LOCK_ATTRS });
     if (!draft) return res.status(404).json({ message: 'Черновик не найден' });
+
+    const busy = draftBusyWith(draft, req.user);
+    if (busy) return draftBusyReply(res, busy);
 
     const { docKey, originalName } = req.body || {};
     if (!trimStr(docKey)) {
@@ -526,8 +636,11 @@ router.post('/drafts/:draftId/scans', authMiddleware, roleMiddleware(...DRAFT_ED
 
 router.delete('/drafts/:draftId/scans/:docKey', authMiddleware, roleMiddleware(...DRAFT_EDIT_ROLES), async (req, res, next) => {
   try {
-    const draft = await RecipientDraft.findByPk(req.params.draftId, { attributes: ['id', 'createdBy'] });
+    const draft = await RecipientDraft.findByPk(req.params.draftId, { attributes: DRAFT_LOCK_ATTRS });
     if (!draft) return res.status(404).json({ message: 'Черновик не найден' });
+
+    const busy = draftBusyWith(draft, req.user);
+    if (busy) return draftBusyReply(res, busy);
 
     const removed = await RecipientDraftScan.destroy({
       where: { draftId: draft.id, docKey: String(req.params.docKey).slice(0, 50) }
@@ -779,6 +892,8 @@ class IntakeError extends Error {
 
 const normName = (s) => String(s || '').trim().replace(/\s+/g, ' ').toLowerCase();
 const normDoc  = (s) => String(s || '').trim().replace(/[\s-]/g, '').toUpperCase();
+const isTrue = (v) => v === true || v === 'true';
+const FOREIGN_DOC_NUMBER = /^[0-9A-ZА-ЯЁ][0-9A-ZА-ЯЁ\- ]{0,15}$/i;
 
 const briefRecipient = (r) => ({
   id: r.id,
@@ -806,10 +921,10 @@ async function findNameMatches({ firstName, lastName, middleName, birthDate }, e
   );
 }
 
-async function findDocMatch({ docSeries, docNumber }, excludeId) {
+async function findDocMatch({ docSeries, docNumber, docForeign }, excludeId) {
   const num = normDoc(docNumber);
   const ser = normDoc(docSeries);
-  if (!num || !ser) return null;
+  if (!num || (!ser && !isTrue(docForeign))) return null;
 
   const candidates = await RecipientDoc.findAll({
     attributes: ['id', 'recipientId', 'docType', 'docSeries', 'docNumber'],
@@ -839,12 +954,12 @@ async function findDocMatch({ docSeries, docNumber }, excludeId) {
 
 router.post('/check-duplicate', authMiddleware, roleMiddleware(...INTAKE_ROLES), async (req, res, next) => {
   try {
-    const { firstName, middleName, lastName, birthDate, docSeries, docNumber, excludeId } = req.body || {};
+    const { firstName, middleName, lastName, birthDate, docSeries, docNumber, docForeign, excludeId } = req.body || {};
     const skip = Number(excludeId) || null;
 
     const [nameRows, docMatch] = await Promise.all([
       findNameMatches({ firstName, middleName, lastName, birthDate }, skip),
-      findDocMatch({ docSeries, docNumber }, skip)
+      findDocMatch({ docSeries, docNumber, docForeign }, skip)
     ]);
 
     res.json({ nameMatches: nameRows.map(briefRecipient), docMatch });
@@ -963,11 +1078,19 @@ router.post('/intake', authMiddleware, roleMiddleware(...INTAKE_ROLES), async (r
       }
     }
 
-    const docDup = await findDocMatch({ docSeries: doc.docSeries, docNumber: doc.docNumber });
+    const docForeign = doc.docType !== 'passport' && isTrue(doc.docForeign);
+    if (docForeign && trimStr(doc.docNumber) && !FOREIGN_DOC_NUMBER.test(trimStr(doc.docNumber))) {
+      return res.status(400).json({
+        message: 'Номер иностранного свидетельства — до 16 знаков: цифры, буквы, дефис',
+        field: 'docNumber'
+      });
+    }
+
+    const docDup = await findDocMatch({ docSeries: doc.docSeries, docNumber: doc.docNumber, docForeign });
     if (docDup) {
       const fio = [docDup.lastName, docDup.firstName, docDup.middleName].filter(Boolean).join(' ');
       return res.status(409).json({
-        message: `Документ ${doc.docSeries} ${doc.docNumber} уже зарегистрирован` +
+        message: `Документ ${[trimStr(doc.docSeries), trimStr(doc.docNumber)].filter(Boolean).join(' ')} уже зарегистрирован` +
           (fio ? ` за реабилитантом ${fio}` : '') +
           '. Один документ не может принадлежать двум людям.'
       });
@@ -976,6 +1099,11 @@ router.post('/intake', authMiddleware, roleMiddleware(...INTAKE_ROLES), async (r
     const draftId = req.body.draftId == null ? null : Number(req.body.draftId);
     if (draftId !== null && (!Number.isInteger(draftId) || draftId <= 0)) {
       return res.status(400).json({ message: 'Черновик карточки указан неверно' });
+    }
+    if (draftId) {
+      const lockRow = await RecipientDraft.findByPk(draftId, { attributes: DRAFT_LOCK_ATTRS });
+      const busy = draftBusyWith(lockRow, req.user);
+      if (busy) return draftBusyReply(res, busy);
     }
 
     const docTypes = await DocType.findAll({ attributes: ['id', 'code', 'name'] });
@@ -1146,6 +1274,7 @@ router.post('/intake', authMiddleware, roleMiddleware(...INTAKE_ROLES), async (r
       const docRow = {
         recipientId: created.id,
         docType: doc.docType === 'passport' ? 'Паспорт' : 'Свидетельство',
+        docForeign,
         docSeries: blankToNull(doc.docSeries),
         docNumber: blankToNull(doc.docNumber),
         docIssuer: blankToNull(doc.docIssuer),
@@ -1167,7 +1296,7 @@ router.post('/intake', authMiddleware, roleMiddleware(...INTAKE_ROLES), async (r
 
       const anythingFilled = Object.entries(docRow).some(
         ([key, value]) =>
-          !['recipientId', 'docType', 'factSameReg', 'mseIndefinite'].includes(key) && value != null
+          !['recipientId', 'docType', 'docForeign', 'factSameReg', 'mseIndefinite'].includes(key) && value != null
       );
       if (anythingFilled) {
         await RecipientDoc.create(docRow, { transaction: t });
@@ -1354,7 +1483,7 @@ const CARD_RECIPIENT_FIELDS = [
   'legalCapacity', 'guardianBasis'
 ];
 const CARD_DOC_FIELDS = [
-  'docType', 'docSeries', 'docNumber', 'docIssuer', 'docIssuerDate', 'snils',
+  'docType', 'docForeign', 'docSeries', 'docNumber', 'docIssuer', 'docIssuerDate', 'snils',
   'mseIssueDate', 'mseValidDate', 'mseIndefinite',
   'regAddress', 'factAddress', 'factSameReg', 'district', 'area',
   'educationPlace', 'specialNote'
@@ -1391,6 +1520,7 @@ const DOC_REQUIRED = [
 
 const DOC_FIELD_LABELS = {
   docType: 'тип документа',
+  docForeign: 'иностранное свидетельство',
   docSeries: 'серия документа',
   docNumber: 'номер документа',
   docIssuer: 'кем выдан документ',
@@ -1404,7 +1534,7 @@ const DOC_FIELD_LABELS = {
 };
 
 const DATE_FIELDS = new Set(['birthDate', 'docIssuerDate', 'mseIssueDate', 'mseValidDate', 'passportIssuerDate']);
-const BOOL_FIELDS = new Set(['mseIndefinite', 'factSameReg']);
+const BOOL_FIELDS = new Set(['mseIndefinite', 'factSameReg', 'docForeign']);
 const INT_FIELDS = new Set(['nozology', 'groupId', 'CRGMain']);
 const ENUM_VALUES = {
   docType: ['Свидетельство', 'Паспорт'],
@@ -1468,6 +1598,12 @@ const CARD_FIELD_LABELS = {
   ...DOC_FIELD_LABELS
 };
 
+const isForeignDoc = (target, body) => {
+  const type = body?.docType !== undefined ? String(body.docType).trim() : target?.get?.('docType');
+  if (type === 'Паспорт') return false;
+  return body?.docForeign !== undefined ? isTrue(body.docForeign) : !!target?.get?.('docForeign');
+};
+
 const collectPatch = (req, recipientId, target, allowed, categoryOf, body, scope = '') => {
   const patch = {};
   const lockedTouched = [];
@@ -1496,8 +1632,15 @@ const collectPatch = (req, recipientId, target, allowed, categoryOf, body, scope
       continue;
     }
 
-    if (NEVER_EMPTY.has(field) && (next == null || next === '')) {
+    const foreign = (field === 'docSeries' || field === 'docNumber') && isForeignDoc(target, body);
+
+    if (NEVER_EMPTY.has(field) && (next == null || next === '') && !(foreign && field === 'docSeries')) {
       rejected.push(`${name(field)} — это поле нельзя оставить пустым`);
+      continue;
+    }
+
+    if (foreign && field === 'docNumber' && !FOREIGN_DOC_NUMBER.test(next)) {
+      rejected.push(`${name(field)} — до 16 знаков: цифры, буквы, дефис`);
       continue;
     }
 
@@ -1549,6 +1692,17 @@ router.patch('/:id/card', authMiddleware, roleMiddleware('admin', 'employee'), l
       else if (photo.value !== (recipient.photo || '')) r.patch.photo = photo.value;
     }
 
+    if (doc && ('docType' in d.patch ? d.patch.docType : doc.docType) === 'Паспорт') {
+      if (doc.docForeign) d.patch.docForeign = false;
+      else delete d.patch.docForeign;
+    }
+
+    if (doc && d.patch.docForeign === false) {
+      const series = 'docSeries' in d.patch ? d.patch.docSeries : doc.docSeries;
+      const message = `${CARD_FIELD_LABELS.docSeries} — это поле нельзя оставить пустым`;
+      if (!String(series ?? '').trim() && !d.rejected.includes(message)) d.rejected.push(message);
+    }
+
     if (doc) {
       const sameReg = 'factSameReg' in d.patch ? d.patch.factSameReg : !!doc.factSameReg;
       if (sameReg) {
@@ -1595,9 +1749,16 @@ router.patch('/:id/card', authMiddleware, roleMiddleware('admin', 'employee'), l
         draft[field] = normalizeField(field, req.body[field]);
       }
       const filled = (v) => v != null && String(v).trim() !== '';
-      const anyGiven = Object.values(draft).some(filled);
+      if (draft.docType === 'Паспорт') draft.docForeign = false;
+      const anyGiven = Object.entries(draft).some(([k, v]) => k !== 'docForeign' && filled(v));
       if (anyGiven) {
-        const missing = DOC_REQUIRED.filter((f) => !filled(draft[f]));
+        const missing = DOC_REQUIRED.filter((f) => !filled(draft[f]) && !(f === 'docSeries' && draft.docForeign));
+        if (draft.docForeign && filled(draft.docNumber) && !FOREIGN_DOC_NUMBER.test(draft.docNumber)) {
+          return res.status(400).json({
+            message: 'Номер иностранного свидетельства — до 16 знаков: цифры, буквы, дефис',
+            rejectedFields: ['номер документа']
+          });
+        }
         if (!draft.mseIndefinite && !filled(draft.mseValidDate)) missing.push('mseValidDate');
         if (missing.length) {
           return res.status(400).json({
@@ -1619,15 +1780,16 @@ router.patch('/:id/card', authMiddleware, roleMiddleware('admin', 'employee'), l
 
     const nextSeries = 'docSeries' in d.patch ? d.patch.docSeries : (createdDoc?.docSeries ?? doc?.docSeries);
     const nextNumber = 'docNumber' in d.patch ? d.patch.docNumber : (createdDoc?.docNumber ?? doc?.docNumber);
-    if ('docSeries' in d.patch || 'docNumber' in d.patch || createdDoc) {
+    const nextForeign = 'docForeign' in d.patch ? d.patch.docForeign : !!(createdDoc?.docForeign ?? doc?.docForeign);
+    if ('docSeries' in d.patch || 'docNumber' in d.patch || 'docForeign' in d.patch || createdDoc) {
       const clash = await findDocMatch(
-        { docSeries: nextSeries, docNumber: nextNumber },
+        { docSeries: nextSeries, docNumber: nextNumber, docForeign: nextForeign },
         recipient.id
       );
       if (clash) {
         const fio = [clash.lastName, clash.firstName, clash.middleName].filter(Boolean).join(' ');
         return res.status(409).json({
-          message: `Документ ${nextSeries} ${nextNumber} уже зарегистрирован` +
+          message: `Документ ${[nextSeries, nextNumber].filter(Boolean).join(' ')} уже зарегистрирован` +
             (fio ? ` за реабилитантом ${fio}` : '') +
             '. Один документ не может принадлежать двум людям.'
         });
@@ -2050,6 +2212,40 @@ router.get('/:id/scans/:scanId/file', authMiddleware, loadGrants, async (req, re
       originalName: scan.originalName,
       data: scan.fileData
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+const SCAN_ROTATIONS = [0, 90, 180, 270];
+
+router.patch('/:id/scans/:scanId/rotation', authMiddleware, roleMiddleware('admin', 'teacher', 'employee'), loadGrants, async (req, res, next) => {
+  try {
+    const recipientId = Number(req.params.id);
+    const scanId = Number(req.params.scanId);
+    if (!hasGrant(req, recipientId, 'scans')) {
+      await logAccess(req, { recipientId, category: 'scans', action: 'denied', scanId });
+      return res.status(403).json({ message: 'Нет доступа к сканам. Запросите доступ с указанием причины.' });
+    }
+
+    const rotation = Number(req.body?.rotation);
+    if (!SCAN_ROTATIONS.includes(rotation)) {
+      return res.status(400).json({ message: 'Поворот задаётся как 0, 90, 180 или 270 градусов' });
+    }
+
+    const scan = await RecipientScanDoc.findOne({
+      where: { id: scanId, recipId: recipientId },
+      attributes: ['id', 'mimeType', 'rotation']
+    });
+    if (!scan) return res.status(404).json({ message: 'Скан не найден' });
+    if (!String(scan.mimeType || '').startsWith('image/')) {
+      return res.status(400).json({ message: 'Сохранить поворот можно только для изображения, PDF поворачивается в просмотрщике' });
+    }
+
+    if (scan.rotation !== rotation) {
+      await RecipientScanDoc.update({ rotation }, { where: { id: scan.id } });
+    }
+    res.json({ id: scan.id, rotation });
   } catch (err) {
     next(err);
   }

@@ -3,7 +3,9 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-const SCRIPT_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)), 'cryptoPro', 'verify.ps1');
+const SCRIPT_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'cryptoPro');
+const PS_SCRIPT_PATH = path.join(SCRIPT_DIR, 'verify.ps1');
+const PY_SCRIPT_PATH = path.join(SCRIPT_DIR, 'verify.py');
 const MAX_OUTPUT = 64 * 1024;
 
 const HRESULT_CODES = new Map([
@@ -58,19 +60,35 @@ function createGate(max) {
   });
 }
 
+export function resolveBackend(platform = process.platform, forced = process.env.TWOFA_BACKEND) {
+  if (forced === 'powershell' || forced === 'pycades') return forced;
+  if (platform === 'win32') return 'powershell';
+  if (platform === 'linux') return 'pycades';
+  return null;
+}
+
 export function createCadescomVerifier({
+  backend = resolveBackend(),
   powershell = process.env.TWOFA_POWERSHELL || 'powershell.exe',
+  python = process.env.TWOFA_PYTHON || 'python3',
+  env = process.env,
   revocation = process.env.TWOFA_REVOCATION === 'offline' ? 'offline' : 'online',
   timeoutMs = Number(process.env.TWOFA_VERIFY_TIMEOUT_MS) || 25000,
   urlTimeoutSec = 10,
   maxParallel = 4,
   logger = null
 } = {}) {
-  const encoded = Buffer.from(fs.readFileSync(SCRIPT_PATH, 'utf8'), 'utf16le').toString('base64');
   const gate = createGate(maxParallel);
+  let command = null;
+  if (backend === 'powershell') {
+    const encoded = Buffer.from(fs.readFileSync(PS_SCRIPT_PATH, 'utf8'), 'utf16le').toString('base64');
+    command = [powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], env];
+  } else if (backend === 'pycades') {
+    command = [python, ['-B', PY_SCRIPT_PATH], { ...env, PYTHONIOENCODING: 'utf-8' }];
+  }
 
   const run = (payload) => gate(() => new Promise((resolve) => {
-    if (process.platform !== 'win32') {
+    if (!command) {
       resolve({ ok: false, stage: 'com', hresult: null, platform: process.platform });
       return;
     }
@@ -82,11 +100,8 @@ export function createCadescomVerifier({
       clearTimeout(timer);
       resolve(result);
     };
-    const child = spawn(
-      powershell,
-      ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
-      { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] }
-    );
+    const [file, args, childEnv] = command;
+    const child = spawn(file, args, { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'], env: childEnv });
     const timer = setTimeout(() => {
       child.kill();
       finish({ ok: false, stage: 'timeout' });
@@ -111,11 +126,12 @@ export function createCadescomVerifier({
   const unavailable = (res) => ({
     ok: false,
     code: 'CSP_UNAVAILABLE',
-    detail: { stage: res.stage, hresult: res.hresult ?? null, platform: res.platform ?? null, message: res.message ?? null }
+    detail: { backend, stage: res.stage, hresult: res.hresult ?? null, platform: res.platform ?? null, message: res.message ?? null }
   });
 
   return {
     name: 'cadescom',
+    backend,
 
     async verify({ content, signature, certificate, expectedThumbprint }) {
       const res = await run({ mode: 'verify', content, signature, certificate });
@@ -145,8 +161,8 @@ export function createCadescomVerifier({
     async about() {
       const res = await run({ mode: 'about' });
       if (!res.ok) return unavailable(res);
-      logger?.info?.({ plugin: res.plugin, csp: res.csp }, 'КриптоПро для проверки 2FA');
-      return { ok: true, plugin: res.plugin, csp: res.csp };
+      logger?.info?.({ backend, plugin: res.plugin, csp: res.csp }, 'КриптоПро для проверки 2FA');
+      return { ok: true, backend, plugin: res.plugin, csp: res.csp };
     }
   };
 }

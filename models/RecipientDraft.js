@@ -16,6 +16,9 @@ const RecipientDraft = sequelize.define('RecipientDraft', {
   createdByName: { type: DataTypes.STRING(150), allowNull: true },
   updatedBy: { type: DataTypes.INTEGER, allowNull: true },
   updatedByName: { type: DataTypes.STRING(150), allowNull: true },
+  editingBy: { type: DataTypes.INTEGER, allowNull: true },
+  editingByName: { type: DataTypes.STRING(150), allowNull: true },
+  editingAt: { type: DataTypes.DATE, allowNull: true },
 
   createdAt: { type: DataTypes.DATE, allowNull: false },
   updatedAt: { type: DataTypes.DATE, allowNull: false }

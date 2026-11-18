@@ -10,7 +10,7 @@
     <div class="rw-topbar">
       <div class="rw-topbar-inner">
         <nav class="rw-breadcrumb" aria-label="Навигация">
-          <button class="rw-bc-link" @click="$emit('close')">Реабилитанты</button>
+          <button class="rw-bc-link" @click="requestClose">Реабилитанты</button>
           <svg class="rw-bc-sep" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18l6-6-6-6"/></svg>
           <span class="rw-bc-cur">Добавление реабилитанта</span>
         </nav>
@@ -32,7 +32,7 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
             <span class="rw-clear-label">Очистить черновик</span>
           </button>
-          <button class="rw-close-btn" @click="$emit('close')" aria-label="Закрыть">
+          <button class="rw-close-btn" @click="requestClose" aria-label="Закрыть">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
           </button>
         </div>
@@ -51,7 +51,7 @@
             <h1 class="rw-ph-title">Добавление реабилитанта</h1>
           </div>
           <div class="rw-ph-actions">
-            <button class="rw-btn rw-btn-ghost" type="button" @click="$emit('close')">
+            <button class="rw-btn rw-btn-ghost" type="button" @click="requestClose">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
               Отменить
             </button>
@@ -353,14 +353,25 @@
                       {{ requiredDocType === 'passport' ? 'документ только паспорт.' : 'документ только свидетельство о рождении.' }}
                     </p>
                   </fieldset>
+                  <label v-if="requiredDocType !== 'passport'" class="rw-switch-row" :class="{ 'is-disabled': f.rDocType !== 'birth' }" style="margin-top:0.75rem">
+                    <div class="rw-sr-text">
+                      <div class="rw-sr-title">Свидетельство выдано за рубежом</div>
+                      <div class="rw-sr-sub">Серия — если есть, номер — как в документе, до 16 знаков</div>
+                    </div>
+                    <span class="rw-switch">
+                      <input id="rd-foreign" type="checkbox" :disabled="f.rDocType !== 'birth'" :checked="foreignDoc" @change="setDocForeign($event.target.checked)" />
+                      <span class="rw-slider"></span>
+                    </span>
+                  </label>
                 </div>
                 <div class="rw-f rw-c4">
-                  <label class="rw-label" for="rd-ser">Серия <span class="rw-req">*</span><span v-if="ocrFilled.includes('rDocSeries')" class="rw-ocr-tag">распознано</span></label>
-                  <input id="rd-ser" class="rw-input" type="text" :placeholder="f.rDocType === 'birth' ? 'IV-АБ' : '0000'" :value="f.rDocSeries" @input="onDocSeries($event)" :inputmode="f.rDocType === 'birth' ? 'text' : 'numeric'" :maxlength="f.rDocType === 'birth' ? 12 : 4" />
+                  <label class="rw-label" for="rd-ser">Серия <span v-if="foreignDoc" class="rw-opt">если есть</span><span v-else class="rw-req">*</span><span v-if="ocrFilled.includes('rDocSeries')" class="rw-ocr-tag">распознано</span></label>
+                  <input id="rd-ser" class="rw-input" type="text" :placeholder="foreignDoc ? 'Нет' : (f.rDocType === 'birth' ? 'IV-АБ' : '0000')" :value="f.rDocSeries" @input="onDocSeries($event)" :inputmode="f.rDocType === 'birth' ? 'text' : 'numeric'" :maxlength="f.rDocType === 'birth' ? 12 : 4" />
                 </div>
                 <div class="rw-f rw-c4">
                   <label class="rw-label" for="rd-num">Номер <span class="rw-req">*</span><span v-if="ocrFilled.includes('rDocNum')" class="rw-ocr-tag">распознано</span></label>
-                  <input id="rd-num" class="rw-input" type="text" inputmode="numeric" maxlength="6" placeholder="000000" :value="f.rDocNum" @input="onMask('rDocNum', $event, v => onlyDigits(v, 6), { len: 6, to: 'rd-dt' })" enterkeyhint="next" />
+                  <input v-if="foreignDoc" id="rd-num" class="rw-input" type="text" inputmode="text" maxlength="16" placeholder="Как в документе" :value="f.rDocNum" @input="onMask('rDocNum', $event, v => maskForeignDoc(v, 16))" enterkeyhint="next" />
+                  <input v-else id="rd-num" class="rw-input" type="text" inputmode="numeric" maxlength="6" placeholder="000000" :value="f.rDocNum" @input="onMask('rDocNum', $event, v => onlyDigits(v, 6), { len: 6, to: 'rd-dt' })" enterkeyhint="next" />
                 </div>
                 <div class="rw-f rw-c4">
                   <label class="rw-label" for="rd-dt">Дата выдачи <span class="rw-req">*</span><span v-if="ocrFilled.includes('rDocDate')" class="rw-ocr-tag">распознано</span></label>
@@ -953,6 +964,28 @@
      </div>
    </div>
 
+   <div v-if="closeAsk" class="rw-pv rw-sc" @click.self="closeAsk = false">
+     <div class="rw-sc-box rw-ask" role="alertdialog" aria-modal="true" aria-labelledby="rw-ask-t" aria-describedby="rw-ask-d">
+       <div class="rw-sc-head">
+         <div class="rw-sc-titles">
+           <div class="rw-sc-title" id="rw-ask-t">Сохранить черновик?</div>
+           <div class="rw-sc-sub">{{ closeAskName }}</div>
+         </div>
+       </div>
+       <div class="rw-sc-body">
+         <p class="rw-ask-text" id="rw-ask-d">
+           Черновик попадёт в раздел «Реабилитанты → Черновики» — его можно будет дозаполнить позже.
+           Если не сохранять, введённые данные и приложенные сканы удалятся.
+         </p>
+       </div>
+       <div class="rw-sc-foot rw-ask-foot">
+         <button type="button" class="rw-btn rw-btn-ghost rw-ask-drop" :disabled="closeBusy" @click="discardAndClose">Не сохранять</button>
+         <button type="button" class="rw-btn rw-btn-secondary" :disabled="closeBusy" @click="closeAsk = false">Продолжить заполнение</button>
+         <button type="button" class="rw-btn rw-btn-primary" :disabled="closeBusy" @click="keepAndClose">Сохранить черновик</button>
+       </div>
+     </div>
+   </div>
+
    <div v-if="preview" class="rw-pv" @click.self="closePreview">
      <div class="rw-pv-box" role="dialog" aria-modal="true" aria-label="Просмотр документа">
        <div class="rw-pv-head">
@@ -984,10 +1017,11 @@ import api from '../api';
 import { notify, notifySaved } from '../utils/toast';
 import { MAX_UPLOAD_MB, MAX_UPLOAD_BYTES } from '../utils/uploadLimits';
 import {
-  DRAFT_KEY, DRAFT_FILES_DB, DRAFT_FILES_STORE,
-  draftPersonFields, summarizeDraft, touchDraftSavedAt, forgetDraftSavedAt,
+  DRAFT_FILES_STORE, LEGACY_DRAFT_STORE, draftStore, readDraft, forgetLocalDraft,
+  draftPersonFields, summarizeDraft, touchDraftSavedAt,
   readDraftServerId, rememberDraftServerId, forgetDraftServerId
 } from '../utils/recipientDraft';
+import { useAuthStore } from '../stores/auth';
 import { useScrollLock } from '../utils/scrollLock';
 import { joinDiagnoses, toDiagnosisFields } from '../utils/diagnosisList';
 import { recognizePassport, recognizeSnils, isSupportedScan, disposeOcr } from '../utils/docOcr';
@@ -1000,6 +1034,9 @@ const props = defineProps({
   draftId: { type: Number, default: null }
 });
 const emit = defineEmits(['close', 'saved']);
+
+const authStore = useAuthStore();
+const local = draftStore(authStore.user?.id ?? 'anon');
 
 const step = ref(1);
 const saving = ref(false);
@@ -1168,6 +1205,7 @@ const makeEmptyForm = () => ({
   rDiagnosisList: [''],
 
   rDocType: 'birth',
+  rDocForeign: false,
   rDocSeries: '', rDocNum: '', rDocDate: '', rDocIssuer: '',
 
   rRegOkrug: '', rAddrReg: '',
@@ -1423,6 +1461,20 @@ watch(requiredDocType, (type) => {
   f.value.rDocType = type;
   if (f.value.rDocSeries && !seriesFits(type, f.value.rDocSeries)) f.value.rDocSeries = '';
 }, { immediate: true });
+
+const foreignDoc = computed(() => f.value.rDocType === 'birth' && f.value.rDocForeign === true);
+
+function setDocForeign(on) {
+  if (on && f.value.rDocType !== 'birth') return;
+  f.value.rDocForeign = on;
+  if (on) return;
+  if (f.value.rDocSeries && !seriesFits(f.value.rDocType, f.value.rDocSeries)) f.value.rDocSeries = '';
+  if (f.value.rDocNum && !/^\d{1,6}$/.test(f.value.rDocNum)) f.value.rDocNum = '';
+}
+
+watch(() => f.value.rDocType, (type) => {
+  if (type !== 'birth' && f.value.rDocForeign) setDocForeign(false);
+});
 
 const crgAgeHint = computed(() => {
   if (crgAge.value === null) return '';
@@ -1680,8 +1732,8 @@ const gotoFirstMissing = () => {
 
 const draftFileKey = (kind, k) => `${kind}:${k}`;
 
-const openDraftFilesDb = () => new Promise((resolve, reject) => {
-  const req = indexedDB.open(DRAFT_FILES_DB, 1);
+const openDraftFilesDb = (name = local.filesDb) => new Promise((resolve, reject) => {
+  const req = indexedDB.open(name, 1);
   req.onupgradeneeded = () => {
     if (!req.result.objectStoreNames.contains(DRAFT_FILES_STORE)) {
       req.result.createObjectStore(DRAFT_FILES_STORE);
@@ -1706,8 +1758,8 @@ const withDraftFiles = async (mode, fn) => {
   }
 };
 
-const readDraftFiles = async () => {
-  const db = await openDraftFilesDb();
+const readDraftFiles = async (name = local.filesDb) => {
+  const db = await openDraftFilesDb(name);
   try {
     return await new Promise((resolve, reject) => {
       const tx = db.transaction(DRAFT_FILES_STORE, 'readonly');
@@ -1771,16 +1823,10 @@ const restoreDraftFiles = async () => {
   }
 };
 
-const loadDraft = async () => {
-  try {
-    const raw = localStorage.getItem(DRAFT_KEY);
-    if (!raw) return;
-    const saved = JSON.parse(raw);
-    if (saved && typeof saved === 'object') {
-      await withoutWatchers(() => { f.value = hydrateForm(saved); });
-      draftState.value = 'saved';
-    }
-  } catch (e) {  }
+const loadDraft = async (saved) => {
+  if (!saved) return;
+  await withoutWatchers(() => { f.value = hydrateForm(saved); });
+  draftState.value = 'saved';
 };
 const draftState = ref('');
 
@@ -1788,34 +1834,38 @@ const DRAFT_STATE_TEXT = {
   saving: 'Сохранение…',
   saved: 'Черновик сохранён',
   local: 'Только в этом браузере',
-  conflict: 'Черновик изменён другим'
+  conflict: 'Черновик изменён другим',
+  busy: 'Черновик открыл другой'
 };
 const DRAFT_STATE_TITLE = {
   saving: 'Сохранение…',
   saved: 'Черновик сохранён на сервере',
   local: 'На сервер черновик не ушёл — данные есть только в этом браузере. Проверьте, не истёк ли вход.',
-  conflict: 'Черновик изменил другой сотрудник — откройте его заново, чтобы не затереть правки'
+  conflict: 'Черновик изменил другой сотрудник — откройте его заново, чтобы не затереть правки',
+  busy: 'Черновик сейчас заполняет другой сотрудник — ваши правки больше не сохраняются'
 };
 const draftStateText = computed(() => DRAFT_STATE_TEXT[draftState.value] || 'Черновик сохранён');
 const draftStateTitle = computed(() => DRAFT_STATE_TITLE[draftState.value] || 'Черновик сохранён');
-const draftStateWarn = computed(() => draftState.value === 'local' || draftState.value === 'conflict');
+const draftStateWarn = computed(() => ['local', 'conflict', 'busy'].includes(draftState.value));
 
 let draftStateTimer = null;
 let skipNextDraftSave = false;
 let savedToDb = false;
+let frozen = false;
+let booted = false;
 
 const saveDraft = () => {
-  if (savedToDb) return;
+  if (savedToDb || frozen || !booted) return;
   if (skipNextDraftSave) { skipNextDraftSave = false; return; }
   let ok = false;
   try {
-    localStorage.setItem(DRAFT_KEY, JSON.stringify(f.value));
+    localStorage.setItem(local.form, JSON.stringify(f.value));
     ok = true;
   } catch (e) {
     console.error(e);
   }
   if (!ok) return;
-  touchDraftSavedAt();
+  touchDraftSavedAt(local);
   scheduleServerSync();
   draftState.value = 'saving';
   if (draftStateTimer) clearTimeout(draftStateTimer);
@@ -1831,8 +1881,10 @@ const resetWizardState = async () => {
   draftSynced.clear();
   stepScroll.clear();
   step.value = 1;
-  try { localStorage.removeItem(DRAFT_KEY); } catch (e) {}
-  forgetDraftSavedAt();
+  try {
+    localStorage.removeItem(local.form);
+    localStorage.removeItem(local.savedAt);
+  } catch (e) {}
   await dropDraftFiles();
   if (draftStateTimer) clearTimeout(draftStateTimer);
   draftState.value = '';
@@ -1853,12 +1905,15 @@ const startNewCard = async () => {
     : 'Начать новую карточку? Введённое сейчас будет очищено.';
   if (!confirm(msg)) return;
 
+  if (hadDraft) await flushDraft();
+  releaseDraft();
   await resetWizardState();
   serverDraftId.value = null;
   serverDraftUpdatedAt.value = null;
   serverDraftFailed.value = false;
-  forgetDraftServerId();
+  forgetDraftServerId(local);
   if (serverSyncTimer) { clearTimeout(serverSyncTimer); serverSyncTimer = null; }
+  startedHere.value = true;
 
   notifySaved(hadDraft
     ? 'Прежний черновик сохранён — он в списке черновиков'
@@ -1867,7 +1922,8 @@ const startNewCard = async () => {
 
 const SERVER_SYNC_DELAY = 1500;
 
-const serverDraftId = ref(readDraftServerId());
+const serverDraftId = ref(null);
+const startedHere = ref(!props.draftId);
 const serverDraftUpdatedAt = ref(null);
 const serverDraftFailed = ref(false);
 let serverSyncTimer = null;
@@ -1880,8 +1936,20 @@ const attachedFileCount = () =>
 
 const worthSyncing = () => !!summarizeDraft(f.value, attachedFileCount());
 
+const markDraftBusy = (data) => {
+  frozen = true;
+  if (serverSyncTimer) { clearTimeout(serverSyncTimer); serverSyncTimer = null; }
+  if (draftStateTimer) { clearTimeout(draftStateTimer); draftStateTimer = null; }
+  draftState.value = 'busy';
+  notify(
+    (data?.editingBy ? `Черновик открыл(а) ${data.editingBy}` : 'Черновик открыл другой сотрудник') +
+      ' — ваши дальнейшие правки не сохраняются. Закройте окно.',
+    { key: 'draft-busy' }
+  );
+};
+
 const pushDraftToServer = async () => {
-  if (savedToDb) return;
+  if (savedToDb || frozen) return;
   if (serverSyncRun) { serverSyncAgain = true; return serverSyncRun; }
   let finishRun;
   serverSyncRun = new Promise((resolve) => { finishRun = resolve; });
@@ -1898,7 +1966,7 @@ const pushDraftToServer = async () => {
       if (data?.id) {
         serverDraftId.value = data.id;
         serverDraftUpdatedAt.value = data.updatedAt || null;
-        rememberDraftServerId(data.id);
+        rememberDraftServerId(local, data.id);
       }
     }
     serverDraftFailed.value = false;
@@ -1907,7 +1975,9 @@ const pushDraftToServer = async () => {
     console.error('черновик не ушёл на сервер:', err);
     serverDraftFailed.value = true;
     serverDraftError = err?.response?.data?.message || err?.message || '';
-    if (err?.response?.status === 409) {
+    if (err?.response?.status === 423) {
+      markDraftBusy(err.response.data);
+    } else if (err?.response?.status === 409) {
       draftState.value = 'conflict';
       notifySaved(
         err?.response?.data?.message ||
@@ -1925,7 +1995,7 @@ const pushDraftToServer = async () => {
 };
 
 const scheduleServerSync = () => {
-  if (savedToDb || !worthSyncing()) return;
+  if (savedToDb || frozen || !worthSyncing()) return;
   if (serverSyncTimer) clearTimeout(serverSyncTimer);
   serverSyncTimer = setTimeout(pushDraftToServer, SERVER_SYNC_DELAY);
 };
@@ -1941,12 +2011,46 @@ const ensureServerDraft = async () => {
 const dropServerDraft = async () => {
   const id = serverDraftId.value;
   serverDraftId.value = null;
-  forgetDraftServerId();
+  forgetDraftServerId(local);
   if (serverSyncTimer) { clearTimeout(serverSyncTimer); serverSyncTimer = null; }
-  if (!id) return;
-  try { await api.delete(`/recipients/drafts/${id}`); }
-  catch (err) { console.error('черновик не удалён с сервера:', err); }
+  if (!id) return true;
+  try {
+    await api.delete(`/recipients/drafts/${id}`);
+    return true;
+  } catch (err) {
+    console.error('черновик не удалён с сервера:', err);
+    if (err?.response?.status === 404) return true;
+    serverDraftId.value = id;
+    return false;
+  }
 };
+
+const flushDraft = async () => {
+  if (serverSyncTimer) {
+    clearTimeout(serverSyncTimer);
+    serverSyncTimer = null;
+    if (worthSyncing()) await pushDraftToServer();
+  }
+  if (serverSyncRun) await serverSyncRun;
+  await Promise.allSettled([...draftScanQueue.values()]);
+};
+
+const releaseDraft = () => {
+  const id = serverDraftId.value;
+  if (!id || savedToDb) return;
+  api.delete(`/recipients/drafts/${id}/presence`).catch(() => null);
+};
+
+const HEARTBEAT_MS = 30 * 1000;
+const heartbeatTimer = setInterval(async () => {
+  const id = serverDraftId.value;
+  if (!id || savedToDb || frozen) return;
+  try {
+    await api.post(`/recipients/drafts/${id}/presence`);
+  } catch (err) {
+    if (err?.response?.status === 423) markDraftBusy(err.response.data);
+  }
+}, HEARTBEAT_MS);
 
 const SIGNED_KEYS = new Set([...CONSENT_DOCS.map((d) => d.code), 'signed-diag', 'signed-pdn', 'signed-photo']);
 
@@ -1963,7 +2067,7 @@ const enqueueDraftScan = (docKey, task) => {
 };
 
 const uploadDraftScan = (docKey, file) => enqueueDraftScan(docKey, async () => {
-  if (savedToDb) return null;
+  if (savedToDb || frozen) return null;
   try {
     const id = await ensureServerDraft();
     if (!id) throw new Error(serverDraftError || 'черновик не сохранился на сервере');
@@ -1999,9 +2103,9 @@ const draftScanIdFor = async (docKey, file) => {
 };
 
 const syncLocalScans = async () => {
-  const local = [...Object.entries(uploads.value), ...Object.entries(signedUploads.value)]
+  const pending = [...Object.entries(uploads.value), ...Object.entries(signedUploads.value)]
     .filter(([, file]) => file instanceof Blob);
-  if (!local.length) return;
+  if (!pending.length) return;
   const id = await ensureServerDraft();
   if (!id) return;
   let known = new Set();
@@ -2012,7 +2116,7 @@ const syncLocalScans = async () => {
     console.error('не удалось свериться со сканами черновика:', err);
     return;
   }
-  for (const [docKey, file] of local) {
+  for (const [docKey, file] of pending) {
     if (known.has(docKey)) continue;
     await uploadDraftScan(docKey, file).catch(() => null);
   }
@@ -2036,7 +2140,7 @@ const openServerDraft = async (id) => {
   try {
     const { data } = await api.get(`/recipients/drafts/${id}`);
     serverDraftId.value = id;
-    rememberDraftServerId(id);
+    rememberDraftServerId(local, id);
     draftSynced.clear();
     await dropDraftFiles();
     uploads.value = {};
@@ -2057,36 +2161,174 @@ const openServerDraft = async (id) => {
     }
     uploads.value = main;
     signedUploads.value = signed;
+    booted = true;
   } catch (err) {
     console.error(err);
-    alert('Не удалось открыть черновик: ' + (err?.response?.data?.message || err?.message || 'неизвестная ошибка'));
+    serverDraftId.value = null;
+    frozen = true;
+    closeKind = 'failed';
+    alert(err?.response?.status === 423
+      ? err.response.data.message
+      : 'Не удалось открыть черновик: ' + (err?.response?.data?.message || err?.message || 'неизвестная ошибка'));
     emit('close');
   } finally {
     openingServerDraft.value = false;
   }
 };
 
-const draftKept = () => {
-  if (savedToDb) return;
+const fileEntries = async (name) => {
+  try {
+    const { keys, values } = await readDraftFiles(name);
+    return keys.map((k, i) => [String(k), values[i]]).filter(([, v]) => v instanceof Blob);
+  } catch (e) {
+    return [];
+  }
+};
+
+const dropFilesDb = (name) => new Promise((resolve) => {
+  try {
+    const req = indexedDB.deleteDatabase(name);
+    req.onsuccess = req.onerror = req.onblocked = () => resolve();
+  } catch (e) {
+    resolve();
+  }
+});
+
+const rescueLeftover = async (store) => {
+  const saved = readDraft(store);
+  const files = await fileEntries(store.filesDb);
+  const onServer = !!readDraftServerId(store);
+  if (saved && !onServer && summarizeDraft(saved, files.length)) {
+    try {
+      const { data } = await api.post('/recipients/drafts', { payload: saved });
+      if (!data?.id) return false;
+      for (const [key, file] of files) {
+        await api.post(`/recipients/drafts/${data.id}/scans`, {
+          docKey: key.slice(key.indexOf(':') + 1),
+          originalName: file.name || 'файл',
+          mimeType: file.type || 'application/octet-stream',
+          base64: await fileToBase64(file)
+        }).catch((err) => console.error('скан незаконченной карточки не ушёл на сервер:', err));
+      }
+      await api.delete(`/recipients/drafts/${data.id}/presence`).catch(() => null);
+      rescuedCount += 1;
+    } catch (err) {
+      console.error('незаконченная карточка не ушла на сервер:', err);
+      return false;
+    }
+  }
+  forgetLocalDraft(store);
+  await dropFilesDb(store.filesDb);
+  return true;
+};
+
+let rescuedCount = 0;
+
+const startFresh = async () => {
+  if (local.form !== LEGACY_DRAFT_STORE.form) await rescueLeftover(LEGACY_DRAFT_STORE);
+  const leftover = readDraft(local);
+  const leftoverServerId = readDraftServerId(local);
+  if (!(await rescueLeftover(local))) {
+    await loadDraft(leftover);
+    serverDraftId.value = leftoverServerId;
+    await restoreDraftFiles();
+    booted = true;
+    notify('Сервер недоступен — открыта ваша незаконченная карточка из прошлого раза. Она сохранится, как только связь появится.', { key: 'draft-offline' });
+    scheduleServerSync();
+    return;
+  }
+  booted = true;
+  if (rescuedCount) {
+    notifySaved('Незаконченная карточка из прошлого раза перенесена в «Реабилитанты → Черновики»');
+  }
+  if (worthSyncing()) saveDraft();
+};
+
+const closeAsk = ref(false);
+const closeBusy = ref(false);
+let closeKind = '';
+
+const isFilledText = (v) => typeof v === 'string' && v.trim().length > 0;
+
+const closeAskName = computed(() => {
+  const name = [f.value.rLast, f.value.rFirst, f.value.rMid].filter(isFilledText).join(' ').trim();
+  if (name) return name;
+  const rep = [f.value.lrLast, f.value.lrFirst].filter(isFilledText).join(' ').trim();
+  return rep ? `Представитель — ${rep}` : 'Новая карточка реабилитанта';
+});
+
+const finishClose = (kind) => {
+  closeKind = kind;
+  closeAsk.value = false;
+  emit('close');
+};
+
+const discardDraft = async () => {
+  frozen = true;
+  if (serverSyncTimer) { clearTimeout(serverSyncTimer); serverSyncTimer = null; }
+  if (draftStateTimer) { clearTimeout(draftStateTimer); draftStateTimer = null; }
+  if (serverSyncRun) await serverSyncRun;
+  await Promise.allSettled([...draftScanQueue.values()]);
+  const dropped = await dropServerDraft();
+  forgetLocalDraft(local);
+  await dropDraftFiles();
+  draftState.value = '';
+  return dropped;
+};
+
+const requestClose = async () => {
+  if (closeBusy.value || saving.value) return;
+  if (savedToDb || frozen) return finishClose('done');
+  if (!worthSyncing()) {
+    if (startedHere.value) {
+      closeBusy.value = true;
+      try { await discardDraft(); } finally { closeBusy.value = false; }
+    }
+    return finishClose('empty');
+  }
+  if (!startedHere.value) {
+    closeBusy.value = true;
+    try { await flushDraft(); } finally { closeBusy.value = false; }
+    return finishClose('kept');
+  }
+  closeAsk.value = true;
+};
+
+const keepAndClose = async () => {
+  closeBusy.value = true;
+  try { await flushDraft(); } finally { closeBusy.value = false; }
+  finishClose('kept');
+};
+
+const discardAndClose = async () => {
+  closeBusy.value = true;
+  let dropped = true;
+  try { dropped = await discardDraft(); } finally { closeBusy.value = false; }
+  finishClose(dropped ? 'discarded' : 'discard-failed');
+};
+
+const announceClose = () => {
+  if (savedToDb || closeKind === 'empty' || closeKind === 'failed' || closeKind === 'done') return;
+  if (closeKind === 'discarded') { notifySaved('Карточка закрыта без сохранения'); return; }
+  if (closeKind === 'discard-failed') {
+    notify('Черновик не удалось удалить с сервера — удалите его в разделе «Реабилитанты → Черновики»', { key: 'draft-drop' });
+    return;
+  }
   const hasFiles =
     Object.keys(uploads.value).length > 0 || Object.keys(signedUploads.value).length > 0;
-  if (!draftState.value && !hasFiles) return;
+  if (!draftState.value && !hasFiles && !serverDraftId.value) return;
   notifySaved(
     serverDraftFailed.value
-      ? 'Черновик сохранён только в этом браузере — на сервер он не ушёл. ' +
-        'Не закрывайте вкладку в другом браузере и проверьте, не истёк ли вход.'
-      : 'Черновик сохранён — при следующем открытии всё будет на месте'
+      ? 'Черновик не ушёл на сервер и сохранён только в этом браузере — при следующем нажатии ' +
+        '«Добавить реабилитанта» он отправится в «Черновики». Проверьте, не истёк ли вход.'
+      : 'Черновик сохранён — продолжить можно в разделе «Реабилитанты → Черновики»'
   );
 };
 
 if (props.draftId) {
   openServerDraft(props.draftId);
 } else {
-  loadDraft();
-  restoreDraftFiles().then(() => {
-    scheduleServerSync();
-    syncLocalScans();
-  });
+  startFresh();
 }
 watch(f, saveDraft, { deep: true });
 
@@ -2131,6 +2373,10 @@ function maskDeptCode(v) {
 
 function maskBirthSeries(v) {
   return v.toUpperCase().replace(/[^IVXLCА-ЯЁ\- ]/g, '').slice(0, 12);
+}
+
+function maskForeignDoc(v, max) {
+  return v.toUpperCase().replace(/[^0-9A-ZА-ЯЁ\- ]/g, '').replace(/^[\s-]+/, '').replace(/\s{2,}/g, ' ').slice(0, max);
 }
 
 function maskText(v, max) {
@@ -2200,7 +2446,7 @@ function onMask(field, e, fn, next) {
 
 function onDocSeries(e) {
   const birth = f.value.rDocType === 'birth';
-  const fn = birth ? maskBirthSeries : (v) => onlyDigits(v, 4);
+  const fn = foreignDoc.value ? (v) => maskForeignDoc(v, 12) : birth ? maskBirthSeries : (v) => onlyDigits(v, 4);
   onMask('rDocSeries', e, fn, birth ? null : { len: 4, to: 'rd-num' });
 }
 
@@ -2501,12 +2747,15 @@ const dupPayload = () => ({
   birthDate:  f.value.rBirth || null,
   docSeries:  f.value.rDocSeries,
   docNumber:  f.value.rDocNum,
+  docForeign: foreignDoc.value,
 });
 
 const runDupCheck = async () => {
   const payload = dupPayload();
   const hasFio = payload.lastName.trim() && payload.firstName.trim() && payload.birthDate;
-  const hasDoc = payload.docSeries.trim() && payload.docNumber.length === 6;
+  const hasDoc = payload.docForeign
+    ? payload.docNumber.trim().length >= 5
+    : payload.docSeries.trim() && payload.docNumber.length === 6;
 
   if (!hasFio && !hasDoc) {
     dupNames.value = [];
@@ -2532,7 +2781,7 @@ const runDupCheck = async () => {
 };
 
 watch(
-  () => [f.value.rLast, f.value.rFirst, f.value.rMid, f.value.rBirth, f.value.rDocSeries, f.value.rDocNum].join(''),
+  () => [f.value.rLast, f.value.rFirst, f.value.rMid, f.value.rBirth, f.value.rDocSeries, f.value.rDocNum, foreignDoc.value].join(''),
   () => {
     if (dupTimer) clearTimeout(dupTimer);
     dupTimer = setTimeout(runDupCheck, 500);
@@ -2621,6 +2870,7 @@ const sendIntake = async () => {
     crg:             { code: crgNum, child: crgChild, subCode: selectedCrgSub.value?.num || '' },
     doc: {
       docType:        f.value.rDocType === 'birth' ? 'birth' : 'passport',
+      docForeign:     foreignDoc.value,
       docSeries:      f.value.rDocSeries,
       docNumber:      f.value.rDocNum,
       docIssuer:      f.value.rDocIssuer,
@@ -2684,7 +2934,7 @@ const save = async () => {
 
     if (dup?.docMatch) {
       alert(
-        `Нельзя сохранить: документ ${f.value.rDocSeries} ${f.value.rDocNum} уже зарегистрирован за реабилитантом ` +
+        `Нельзя сохранить: документ ${[f.value.rDocSeries, f.value.rDocNum].filter(Boolean).join(' ')} уже зарегистрирован за реабилитантом ` +
         `${dupFio(dup.docMatch)}. Один документ не может принадлежать двум людям — проверьте серию и номер.`
       );
       gotoField({ step: 2, a: '#rd-ser' });
@@ -2716,9 +2966,7 @@ const save = async () => {
     if (serverSyncTimer) { clearTimeout(serverSyncTimer); serverSyncTimer = null; }
     if (draftStateTimer) { clearTimeout(draftStateTimer); draftStateTimer = null; }
     serverDraftId.value = null;
-    forgetDraftServerId();
-    try { localStorage.removeItem(DRAFT_KEY); } catch (e) {}
-    forgetDraftSavedAt();
+    forgetLocalDraft(local);
     await dropDraftFiles();
     draftState.value = '';
 
@@ -2731,7 +2979,7 @@ const save = async () => {
     if (err?.response?.data?.code === 'draft-gone') {
       serverDraftId.value = null;
       serverDraftUpdatedAt.value = null;
-      forgetDraftServerId();
+      forgetDraftServerId(local);
       draftSynced.clear();
     }
     alert(saveFailText(err));
@@ -2749,10 +2997,11 @@ const closeDropdowns = (e) => {
 
 const onKey = (e) => {
   if (e.key === 'Escape') {
-    if (preview.value)           { closePreview(); }
+    if (closeAsk.value)          { if (!closeBusy.value) closeAsk.value = false; }
+    else if (preview.value)      { closePreview(); }
     else if (missingOpen.value)  { missingOpen.value = false; }
     else if (nosologyOpen.value) { nosologyOpen.value = false; }
-    else { emit('close'); }
+    else { requestClose(); }
   }
 };
 
@@ -2771,7 +3020,15 @@ onUnmounted(() => {
   if (draftStateTimer) clearTimeout(draftStateTimer);
   closePreview();
   disposeOcr();
-  draftKept();
+  clearInterval(heartbeatTimer);
+  if (serverSyncTimer && !frozen && !savedToDb) {
+    clearTimeout(serverSyncTimer);
+    serverSyncTimer = null;
+    pushDraftToServer().finally(releaseDraft);
+  } else if (!frozen) {
+    releaseDraft();
+  }
+  announceClose();
 });
 </script>
 
@@ -3766,6 +4023,13 @@ onUnmounted(() => {
   padding: 0.875rem 1.125rem;
   border-top: 1px solid var(--rw-line-soft);
   background: var(--rw-paper-soft);
+}
+.rw-ask { max-width: 36rem; }
+.rw-ask-text { margin: 0; font-size: 0.9375rem; line-height: 1.55; color: var(--rw-ink); }
+.rw-ask-drop { margin-right: auto; color: var(--rw-rose-500); }
+@media (max-width: 40rem) {
+  .rw-ask-foot { flex-direction: column-reverse; align-items: stretch; }
+  .rw-ask-drop { margin-right: 0; }
 }
 
 @media (max-width: 900px) {

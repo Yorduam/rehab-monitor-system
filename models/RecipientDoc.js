@@ -5,6 +5,7 @@ const RecipientDoc = sequelize.define('RecipientDoc', {
   id: { type: DataTypes.INTEGER, autoIncrement: true, primaryKey: true },
   recipientId: { type: DataTypes.INTEGER, allowNull: false },
   docType: { type: DataTypes.ENUM('Свидетельство', 'Паспорт'), allowNull: false },
+  docForeign: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
   docSeries: { type: DataTypes.STRING(16), allowNull: true },
   docNumber: { type: DataTypes.STRING(16), allowNull: true },
   docIssuer: { type: DataTypes.STRING(255), allowNull: true },
