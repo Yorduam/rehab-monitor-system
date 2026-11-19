@@ -145,7 +145,7 @@
                   <div class="rw-skip-title">Законного представителя нет</div>
                   <p class="rw-skip-sub">
                     Реабилитант совершеннолетний и представляет себя сам: согласия и заявление он подписывает лично,
-                    паспорт представителя на шаге 3 не нужен. Контактный телефон указывается на шаге 2.
+                    паспорт представителя на шаге 3 не нужен. Телефон для связи — ниже, другие контакты можно записать в комментарий.
                   </p>
                   <p v-if="minorWarning" class="rw-skip-warn">
                     По дате рождения {{ dmy(f.rBirth) }} реабилитанту {{ recipientAgeYears }} — это меньше 18 лет.
@@ -155,6 +155,14 @@
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 21v-3.5L16.5 4a2.1 2.1 0 0 1 3 3L6 20.5z"/><path d="M14.5 6l3 3"/></svg>
                     Всё-таки заполнить представителя
                   </button>
+                </div>
+              </div>
+
+              <div class="rw-divider"><span class="rw-dv-label">Контакт для связи</span><span class="rw-dv-line"></span></div>
+              <div class="rw-fg">
+                <div class="rw-f rw-c6">
+                  <label class="rw-label" for="r-phone">Телефон реабилитанта <span class="rw-req">*</span></label>
+                  <input id="r-phone" class="rw-input" type="tel" inputmode="tel" :value="f.rPhone" @input="onMask('rPhone', $event, maskPhone, { len: 18, to: 'r-comment' })" enterkeyhint="next" maxlength="18" placeholder="+7 (___) ___-__-__" />
                 </div>
               </div>
             </div>
@@ -274,6 +282,17 @@
               </div>
 
             </div>
+
+            <div class="rw-card-body rw-comment-body">
+              <div class="rw-divider"><span class="rw-dv-label">Комментарий</span><span class="rw-dv-line"></span></div>
+              <div class="rw-fg">
+                <div class="rw-f rw-c12">
+                  <label class="rw-label" for="r-comment">Заметки к карточке <span class="rw-opt">необязательно</span></label>
+                  <textarea id="r-comment" rows="3" v-model="f.rComment" maxlength="1000" placeholder="Например: на занятия привозит бабушка — Ольга Петровна, +7 (916) 000-00-00. Свидетельство выдано в Казахстане, номер из 7 цифр."></textarea>
+                  <span class="rw-field-help">Для любых записей: другие контакты, кто привозит на занятия, особенности документов. Комментарий виден в карточке реабилитанта.</span>
+                </div>
+              </div>
+            </div>
           </div>
         </section>
 
@@ -312,10 +331,6 @@
                 <div class="rw-f rw-c4">
                   <label class="rw-label" for="r-birth">Дата рождения <span class="rw-req">*</span><span v-if="ocrFilled.includes('rBirth')" class="rw-ocr-tag">распознано</span></label>
                   <input id="r-birth" class="rw-input" type="date" v-model="f.rBirth" :max="today" @input="clearOcrTag('rBirth')" />
-                </div>
-                <div v-if="noRep" class="rw-f rw-c4">
-                  <label class="rw-label" for="r-phone">Телефон <span class="rw-req">*</span></label>
-                  <input id="r-phone" class="rw-input" type="tel" inputmode="tel" :value="f.rPhone" @input="onMask('rPhone', $event, maskPhone, { len: 18, to: 'rd-ser' })" enterkeyhint="next" maxlength="18" placeholder="+7 (___) ___-__-__" />
                 </div>
               </div>
 
@@ -499,6 +514,66 @@
                     <span>Для этой группы подгрупп нет — выбор завершён на уровне группы</span>
                   </div>
                 </div>
+
+                <div v-if="f.rCrg" class="rw-f rw-c12 rw-crgx-list">
+                  <div v-for="(row, i) in f.rCrgExtra" :key="'crgx' + i" class="rw-crgx">
+                    <div class="rw-crgx-head">
+                      <span class="rw-label" :id="'r-crgx-label-' + i">Дополнительная ЦРГ {{ i + 1 }} <span class="rw-req">*</span></span>
+                      <button type="button" class="rw-crgx-del" :aria-label="`Убрать дополнительную ЦРГ ${i + 1}`" @click="removeCrgExtra(i)">Убрать</button>
+                    </div>
+                    <div class="rw-singleselect rw-crgx-wrap" :class="{ 'rw-ss-open': crgExtraOpen === 'g' + i }">
+                      <button :id="'r-crgx-' + i" class="rw-ss-trigger" type="button" aria-haspopup="listbox"
+                        :aria-expanded="crgExtraOpen === 'g' + i" :aria-labelledby="'r-crgx-label-' + i"
+                        @click="toggleCrgExtra('g' + i)">
+                        <span class="rw-ss-value" :class="{ 'rw-ss-placeholder': !extraGroup(row) }">
+                          <template v-if="extraGroup(row)">
+                            <span class="rw-ss-code">ЦРГ {{ extraGroup(row).num }}</span>{{ capitalize(extraGroup(row).desc) }}
+                          </template>
+                          <template v-else>Выберите группу…</template>
+                        </span>
+                      </button>
+                      <div v-if="crgExtraOpen === 'g' + i" class="rw-ss-panel" role="listbox" :aria-labelledby="'r-crgx-label-' + i">
+                        <div v-for="grp in crgGroupList" :key="grp.code"
+                          class="rw-ss-opt" role="option"
+                          :aria-selected="row.crg === grp.code"
+                          @click="pickCrgExtra(i, grp.code)">
+                          <span class="rw-ss-opt-code">ЦРГ {{ grp.num }}</span>
+                          <span class="rw-ss-opt-desc">{{ capitalize(grp.desc) }}</span>
+                        </div>
+                      </div>
+                    </div>
+                    <div v-if="extraSubOptions(row).length" class="rw-singleselect rw-crgx-wrap rw-crgx-sub" :class="{ 'rw-ss-open': crgExtraOpen === 's' + i }">
+                      <button class="rw-ss-trigger" type="button" aria-haspopup="listbox"
+                        :aria-expanded="crgExtraOpen === 's' + i" :aria-label="`Подгруппа дополнительной ЦРГ ${i + 1}`"
+                        @click="toggleCrgExtra('s' + i)">
+                        <span class="rw-ss-value" :class="{ 'rw-ss-placeholder': !extraSub(row) }">
+                          <template v-if="extraSub(row)">
+                            <span class="rw-ss-code">ЦРГ {{ extraSub(row).num }}</span>{{ capitalize(extraSub(row).desc) }}
+                          </template>
+                          <template v-else>Подгруппа — если применимо…</template>
+                        </span>
+                      </button>
+                      <div v-if="crgExtraOpen === 's' + i" class="rw-ss-panel" role="listbox" :aria-label="`Подгруппа дополнительной ЦРГ ${i + 1}`">
+                        <div class="rw-ss-opt" role="option" :aria-selected="!row.sub" @click="pickCrgExtraSub(i, '')">
+                          <span class="rw-ss-opt-desc">Без подгруппы</span>
+                        </div>
+                        <div v-for="sub in extraSubOptions(row)" :key="sub.code"
+                          class="rw-ss-opt" role="option"
+                          :aria-selected="row.sub === sub.code"
+                          @click="pickCrgExtraSub(i, sub.code)">
+                          <span class="rw-ss-opt-code">ЦРГ {{ sub.num }}</span>
+                          <span class="rw-ss-opt-desc">{{ capitalize(sub.desc) }}</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                  <button v-if="f.rCrgExtra.length < CRG_EXTRA_MAX" type="button" class="rw-crgx-add" @click="addCrgExtra">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                    Добавить ещё ЦРГ
+                  </button>
+                  <span class="rw-field-help">Если у реабилитанта несколько обозначений ЦРГ — например, ЦРГ 2 и ЦРГ 4.1 или ЦРГ 4.1 и ЦРГ 4.5.</span>
+                </div>
+
                 <div class="rw-f rw-c12">
                   <label class="rw-label" for="r-nosology-trigger">Нозология <span class="rw-req">*</span> <span class="rw-opt">можно выбрать несколько</span></label>
                   <div class="rw-multiselect" :class="{ 'rw-ms-open': nosologyOpen }">
@@ -964,7 +1039,7 @@
      </div>
    </div>
 
-   <div v-if="closeAsk" class="rw-pv rw-sc" @click.self="closeAsk = false">
+   <div v-if="closeAsk" class="rw-pv rw-sc rw-ask-wrap" @click.self="closeAsk = false">
      <div class="rw-sc-box rw-ask" role="alertdialog" aria-modal="true" aria-labelledby="rw-ask-t" aria-describedby="rw-ask-d">
        <div class="rw-sc-head">
          <div class="rw-sc-titles">
@@ -1098,6 +1173,7 @@ const moscowOkruga = [
   'ЗелАО — Зеленоградский',
   'НАО — Новомосковский',
   'ТАО — Троицкий',
+  'ТиНАО — Троицкий и Новомосковский',
 ];
 
 const nosologyOptions = [
@@ -1201,6 +1277,7 @@ const makeEmptyForm = () => ({
   rMseIndefinite: false,
   rCrg: '',
   rCrgSub: '',
+  rCrgExtra: [],
   rNosology: [],
   rDiagnosisList: [''],
 
@@ -1217,6 +1294,7 @@ const makeEmptyForm = () => ({
   rEduName: '',
 
   rSpecial: '',
+  rComment: '',
 
   docsGenerated: false,
 
@@ -1232,6 +1310,9 @@ const hydrateForm = (saved) => {
   delete form.rDiagnosis;
   delete form.rRegArea;
   delete form.rFactArea;
+  form.rCrgExtra = Array.isArray(src.rCrgExtra)
+    ? src.rCrgExtra.filter((x) => x && typeof x === 'object').map((x) => ({ crg: String(x.crg || ''), sub: String(x.sub || '') }))
+    : [];
   delete form.consentConfirmed;
   form.lrNone = src.lrNone === true;
   return form;
@@ -1504,6 +1585,33 @@ const selectCrgSub = (sub) => {
   crgSubOpen.value = false;
 };
 
+const CRG_EXTRA_MAX = 12;
+const crgExtraOpen = ref(null);
+const extraGroup = (row) => crgGroupList.value.find((g) => g.code === row.crg) || null;
+const extraSubOptions = (row) => CRG_SUBS[row.crg] || [];
+const extraSub = (row) => extraSubOptions(row).find((s) => s.code === row.sub) || null;
+const toggleCrgExtra = (key) => { crgExtraOpen.value = crgExtraOpen.value === key ? null : key; };
+const addCrgExtra = () => {
+  if (f.value.rCrgExtra.length >= CRG_EXTRA_MAX) return;
+  f.value.rCrgExtra.push({ crg: '', sub: '' });
+};
+const removeCrgExtra = (i) => {
+  f.value.rCrgExtra.splice(i, 1);
+  crgExtraOpen.value = null;
+};
+const pickCrgExtra = (i, code) => {
+  const row = f.value.rCrgExtra[i];
+  if (!row) return;
+  if (row.crg !== code) row.sub = '';
+  row.crg = code;
+  crgExtraOpen.value = null;
+};
+const pickCrgExtraSub = (i, code) => {
+  const row = f.value.rCrgExtra[i];
+  if (row) row.sub = code;
+  crgExtraOpen.value = null;
+};
+
 let hydrating = false;
 const withoutWatchers = async (apply) => {
   hydrating = true;
@@ -1520,7 +1628,7 @@ watch(() => f.value.rBirth, () => {
   const age = crgAge.value;
   const cat = age === null ? null : (age < 18 ? 'child' : 'adult');
   if (!hydrating && prevAgeCategory !== null && prevAgeCategory !== cat) {
-    f.value.rCrg = ''; f.value.rCrgSub = '';
+    f.value.rCrg = ''; f.value.rCrgSub = ''; f.value.rCrgExtra = [];
   }
   prevAgeCategory = cat;
 });
@@ -2849,6 +2957,7 @@ const sendIntake = async () => {
       status:       'active',
       legalCapacity: f.value.rCapacity === 'incapable' ? 'incapable' : 'capable',
       guardianBasis: f.value.rCapacity === 'incapable' ? f.value.lrBasis : '',
+      comment:       f.value.rComment,
     },
     representative: noRep.value ? null : {
       firstName:          f.value.lrFirst,
@@ -2868,6 +2977,9 @@ const sendIntake = async () => {
     familyStatuses:  noRep.value ? [] : f.value.lrFamilyStatus,
     nozologyClasses: f.value.rNosology,
     crg:             { code: crgNum, child: crgChild, subCode: selectedCrgSub.value?.num || '' },
+    crgExtra:        f.value.rCrgExtra
+      .filter((row) => extraGroup(row))
+      .map((row) => ({ code: extraGroup(row).num, subCode: extraSub(row)?.num || '' })),
     doc: {
       docType:        f.value.rDocType === 'birth' ? 'birth' : 'passport',
       docForeign:     foreignDoc.value,
@@ -2992,6 +3104,7 @@ const closeDropdowns = (e) => {
   if (nosologyOpen.value && !e.target.closest('.rw-multiselect')) nosologyOpen.value = false;
   if (crgGroupOpen.value && !e.target.closest('.rw-crg-group-wrap')) crgGroupOpen.value = false;
   if (crgSubOpen.value   && !e.target.closest('.rw-crg-sub-wrap'))   crgSubOpen.value   = false;
+  if (crgExtraOpen.value && !e.target.closest('.rw-crgx-wrap'))      crgExtraOpen.value = null;
   if (missingOpen.value  && !e.target.closest('.rw-sb-missing'))     missingOpen.value  = false;
 };
 
@@ -3452,6 +3565,8 @@ onUnmounted(() => {
 }
 .rw-ch-sub { font-size: 0.9375rem; color: var(--rw-ink-muted); }
 .rw-card-body { padding: 1.25rem 1.5rem 1.5rem; }
+.rw-card-body + .rw-comment-body { padding-top: 0; }
+.rw-comment-body .rw-field-help { display: block; margin-top: 0.375rem; }
 .rw-fg {
   display: grid;
   grid-template-columns: repeat(12, 1fr);
@@ -3701,6 +3816,28 @@ onUnmounted(() => {
   color: var(--rw-ink-muted); line-height: 1.4;
 }
 .rw-ss-empty-note svg { width: 1rem; height: 1rem; flex: 0 0 1rem; color: var(--rw-ink-subtle); }
+.rw-crgx-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.75rem; min-width: 0; }
+.rw-crgx {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.5rem; padding: 0.875rem; min-width: 0;
+  background: var(--rw-paper-soft); border: 1px dashed var(--rw-line-strong);
+  border-radius: var(--rw-radius-md);
+}
+.rw-crgx-head { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; }
+.rw-crgx-head .rw-label { margin: 0; }
+.rw-crgx-del {
+  padding: 0.3125rem 0.625rem; border: none; border-radius: var(--rw-radius-sm);
+  background: none; color: var(--rw-rose-500); font: inherit; font-size: 0.8125rem; font-weight: 600; cursor: pointer;
+}
+.rw-crgx-del:hover { background: var(--rw-rose-50); }
+.rw-crgx-add {
+  justify-self: start; display: inline-flex; align-items: center; gap: 0.4375rem;
+  min-height: 2.5rem; padding: 0.5rem 0.875rem;
+  background: var(--rw-sage-50); color: var(--rw-sage-700);
+  border: 1px dashed var(--rw-sage-500); border-radius: var(--rw-radius-sm);
+  font: inherit; font-size: 0.875rem; font-weight: 600; cursor: pointer;
+}
+.rw-crgx-add:hover { background: var(--rw-sage-100); }
+.rw-crgx-add svg { width: 1rem; height: 1rem; flex: 0 0 1rem; }
 .rw-multiselect { position: relative; }
 .rw-ms-trigger {
   width: 100%;
@@ -4024,7 +4161,8 @@ onUnmounted(() => {
   border-top: 1px solid var(--rw-line-soft);
   background: var(--rw-paper-soft);
 }
-.rw-ask { max-width: 36rem; }
+.rw-ask { max-width: 41rem; }
+.rw-ask-foot { flex-wrap: wrap; }
 .rw-ask-text { margin: 0; font-size: 0.9375rem; line-height: 1.55; color: var(--rw-ink); }
 .rw-ask-drop { margin-right: auto; color: var(--rw-rose-500); }
 @media (max-width: 40rem) {
@@ -4034,6 +4172,9 @@ onUnmounted(() => {
 
 @media (max-width: 900px) {
   .rw-sc-box { max-width: none; height: 100%; border-radius: 0; }
+  .rw-pv.rw-ask-wrap { align-items: flex-end; padding: 0; }
+  .rw-sc-box.rw-ask { height: auto; border-radius: var(--rw-radius-lg) var(--rw-radius-lg) 0 0; }
+  .rw-sc-box.rw-ask .rw-sc-foot { padding-bottom: calc(0.875rem + env(safe-area-inset-bottom, 0px)); }
 }
 @media (max-width: 768px) {
   .rw-scan-btn { padding: 0.5rem 0.625rem; }

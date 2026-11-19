@@ -35,6 +35,7 @@ const Recipient = sequelize.define('Recipient', {
 
   legalCapacity: { type: DataTypes.ENUM('capable', 'incapable'), allowNull: false, defaultValue: 'capable' },
   guardianBasis: { type: DataTypes.STRING(500), allowNull: true, defaultValue: null },
+  comment: { type: DataTypes.TEXT, allowNull: true, defaultValue: null },
 
   createdAt: { type: DataTypes.DATE, allowNull: true, defaultValue: null },
   createdBy: { type: DataTypes.INTEGER, allowNull: true, defaultValue: null }

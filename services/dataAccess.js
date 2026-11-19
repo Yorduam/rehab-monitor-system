@@ -122,7 +122,7 @@ export const logAccess = async (req, entry) => {
 
 export const RECIPIENT_FIELDS = {
   passport: ['guardianBasis'],
-  contacts: ['telephone', 'email'],
+  contacts: ['telephone', 'email', 'comment'],
   medical: ['diagnosis', 'nozology', 'disableGroup']
 };
 

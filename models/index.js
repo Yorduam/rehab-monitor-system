@@ -7,6 +7,7 @@ import Nozology from './Nozology.js';
 import CRG from './CRG.js';
 import CRGDesc from './CRGDesc.js';
 import CRGRecipientSec from './CRGRecipientSec.js';
+import CRGRecipientExtra from './CRGRecipientExtra.js';
 import LegalRepresentative from './LegalRepresentative.js';
 import FamilyStatus from './FamilyStatus.js';
 import LegalRepFamilyStatus from './LegalRepFamilyStatus.js';
@@ -69,6 +70,12 @@ Recipient.belongsToMany(CRGDesc, {
 CRGDesc.belongsToMany(Recipient, {
   through: CRGRecipientSec, as: 'recipients',
   foreignKey: 'idCRGDesc', otherKey: 'idRecipient'
+});
+
+Recipient.belongsToMany(CRG, {
+  through: CRGRecipientExtra, as: 'extraCRG',
+  foreignKey: 'idRecipient', otherKey: 'idCRG',
+  inverse: { as: 'extraRecipients' }
 });
 
 RecipientDoc.belongsTo(Recipient, { as: 'recipient', foreignKey: 'recipientId' });
@@ -134,6 +141,7 @@ export {
   CRG,
   CRGDesc,
   CRGRecipientSec,
+  CRGRecipientExtra,
   LegalRepresentative,
   FamilyStatus,
   LegalRepFamilyStatus,

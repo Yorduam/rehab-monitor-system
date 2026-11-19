@@ -94,7 +94,7 @@
 
             <div class="hero-tags">
               <span v-if="age != null" class="tag tag-neutral">{{ age }} {{ yearsWord(age) }}<template v-if="recipient.birthDate"> · род. {{ formatDate(recipient.birthDate) }}</template></span>
-              <span v-if="crgShort" class="tag tag-sage">ЦРГ {{ crgShort }}</span>
+              <span v-if="crgShort" class="tag tag-sage">{{ crgShort }}</span>
               <span v-if="cycleTag" class="tag tag-cycle">{{ cycleTag }}</span>
             </div>
           </div>
@@ -240,7 +240,28 @@
                   </div>
                   <div class="kv kv-full">
                     <dt class="kv-key">Целевая реабилитационная группа (ЦРГ)</dt>
-                    <dd class="kv-val"><span class="kv-text"><span v-if="recipient.crgMain?.code" class="code">{{ recipient.crgMain.code }}</span>{{ recipient.crgMain?.name || crgText }}</span></dd>
+                    <dd class="kv-val">
+                      <ul v-if="crgItems.length" class="crg-list">
+                        <li v-for="c in crgItems" :key="c.key" class="kv-text"><span v-if="c.code" class="code">{{ c.code }}</span>{{ c.name }}</li>
+                      </ul>
+                      <span v-else class="kv-text">{{ crgText }}</span>
+                    </dd>
+                  </div>
+                  <div v-if="recipient.comment || isLocked('contacts')" class="kv kv-full" :class="{ 'is-secret': isLocked('contacts') }">
+                    <dt class="kv-key">Комментарий</dt>
+                    <dd class="kv-val">
+                      <template v-if="isLocked('contacts')">
+                        <span class="kv-mask">••••••••</span>
+                        <span class="kv-tools">
+                          <button type="button" class="kv-tool" title="Показать данные"
+                                  aria-label="Показать комментарий — с указанием причины"
+                                  @click="openReveal('contacts')">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"/><circle cx="12" cy="12" r="3"/></svg>
+                          </button>
+                        </span>
+                      </template>
+                      <span v-else class="kv-text kv-comment">{{ recipient.comment }}</span>
+                    </dd>
                   </div>
                   <div class="kv kv-full">
                     <dt class="kv-key">Место обучения</dt>
@@ -601,7 +622,12 @@
             </div>
             <div class="card-body">
               <dl class="kv-grid">
-                <div class="kv kv-full"><dt class="kv-key">Целевая реабилитационная группа (ЦРГ)</dt><dd class="kv-val"><span class="kv-text"><span v-if="recipient.crgMain?.code" class="code">{{ recipient.crgMain.code }}</span>{{ recipient.crgMain?.name || crgText }}</span></dd></div>
+                <div class="kv kv-full"><dt class="kv-key">Целевая реабилитационная группа (ЦРГ)</dt><dd class="kv-val">
+                  <ul v-if="crgItems.length" class="crg-list">
+                    <li v-for="c in crgItems" :key="c.key" class="kv-text"><span v-if="c.code" class="code">{{ c.code }}</span>{{ c.name }}</li>
+                  </ul>
+                  <span v-else class="kv-text">{{ crgText }}</span>
+                </dd></div>
                 <div class="kv kv-full"><dt class="kv-key">Тип документа</dt><dd class="kv-val"><span class="kv-text">{{ docTypeLabel || '—' }}</span></dd></div>
               </dl>
 
@@ -1784,6 +1810,9 @@
               <label class="du-field"><span class="du-key">E-mail</span>
                 <input v-model="cardForm.email" class="du-input" :disabled="isLocked('contacts')" :placeholder="isLocked('contacts') ? '•••••••' : ''" />
               </label>
+              <label class="du-field du-field-full"><span class="du-key">Комментарий <span class="du-hint">— другие контакты, особенности документов</span></span>
+                <textarea v-model="cardForm.comment" class="du-input du-textarea" rows="2" maxlength="1000" :disabled="isLocked('contacts')" :placeholder="isLocked('contacts') ? '••••••••••' : 'Например: на занятия привозит бабушка, +7 (916) 000-00-00'"></textarea>
+              </label>
               <label class="du-field du-field-full"><span class="du-key">Адрес регистрации</span>
                 <input v-model="cardForm.regAddress" class="du-input" :disabled="isLocked('contacts')" :placeholder="isLocked('contacts') ? '••••••••••' : ''" />
               </label>
@@ -1968,11 +1997,21 @@
                   <option v-for="g in allGroups" :key="g.id" :value="String(g.id)">{{ g.groupName || g.name }}</option>
                 </select>
               </label>
-              <label class="du-field"><span class="du-key">ЦРГ</span>
-                <select v-model="cardForm.CRGMain" class="du-input">
-                  <option v-for="c in crgList" :key="c.id" :value="String(c.id)">{{ c.code ? c.code + ' — ' : '' }}{{ c.name }}</option>
-                </select>
-              </label>
+              <div class="du-field du-field-full ce-crg">
+                <span class="du-key">ЦРГ <span class="du-hint">— первая строка основная</span></span>
+                <div v-for="(row, i) in cardForm.crgRows" :key="'ccrg' + i" class="ce-crg-row">
+                  <select v-model="row.crgId" class="du-input" :aria-label="`ЦРГ ${i + 1}`" @change="row.subId = ''">
+                    <option value="" disabled>Выберите группу…</option>
+                    <option v-for="c in crgChoices(i)" :key="c.id" :value="String(c.id)">{{ c.code ? c.code + ' — ' : '' }}{{ c.name }}{{ c.child ? ' (дети)' : '' }}</option>
+                  </select>
+                  <select v-if="crgSubsOf(row.crgId).length" v-model="row.subId" class="du-input" :aria-label="`Подгруппа ЦРГ ${i + 1}`">
+                    <option value="">Без подгруппы</option>
+                    <option v-for="s in crgSubsOf(row.crgId)" :key="s.id" :value="String(s.id)">{{ s.code ? s.code + ' — ' : '' }}{{ s.name }}</option>
+                  </select>
+                  <button v-if="i > 0" type="button" class="ce-crg-del" :aria-label="`Убрать ЦРГ ${i + 1}`" @click="cardForm.crgRows.splice(i, 1)">Убрать</button>
+                </div>
+                <button v-if="cardForm.crgRows.length < 13" type="button" class="ce-crg-add" @click="addCardCrgRow">+ Добавить ещё ЦРГ</button>
+              </div>
 
               <div v-if="isLocked('medical')" class="pd-note du-field-full">
                 <span class="pd-note-ic" aria-hidden="true">
@@ -2547,7 +2586,21 @@ const recipientCode = computed(() =>
   recipient.value?.id ? String(recipient.value.id).padStart(6, '0') : '000000'
 );
 const statusDotClass = computed(() => 'st-' + (recipient.value?.status || 'draft'));
-const crgShort = computed(() => recipient.value?.crgMain?.code || '');
+const crgItems = computed(() => {
+  const r = recipient.value;
+  if (!r?.crgMain) return [];
+  const subs = Array.isArray(r.secondaryCRG) ? r.secondaryCRG : [];
+  const extras = (Array.isArray(r.extraCRG) ? [...r.extraCRG] : [])
+    .sort((a, b) => (a.CRGRecipientExtra?.position ?? 0) - (b.CRGRecipientExtra?.position ?? 0));
+  const out = [];
+  for (const c of [r.crgMain, ...extras]) {
+    const own = subs.filter((s) => s.categoryId === c.id);
+    if (own.length) own.forEach((s) => out.push({ key: 's' + s.id, code: s.code, name: s.name }));
+    else out.push({ key: 'c' + c.id, code: c.code, name: c.name });
+  }
+  return out;
+});
+const crgShort = computed(() => crgItems.value.map((c) => c.code).filter(Boolean).join(', '));
 const selfRepresented = computed(() =>
   !recipient.value?.representative && (age.value ?? 0) >= 18 && recipient.value?.legalCapacity !== 'incapable'
 );
@@ -4159,7 +4212,7 @@ const OKRUGA = [
   'ЦАО — Центральный', 'САО — Северный', 'СВАО — Северо-Восточный', 'ВАО — Восточный',
   'ЮВАО — Юго-Восточный', 'ЮАО — Южный', 'ЮЗАО — Юго-Западный', 'ЗАО — Западный',
   'СЗАО — Северо-Западный', 'ЗелАО — Зеленоградский', 'ТАО — Троицкий', 'НАО — Новомосковский',
-  'Московская область', 'Другой регион'
+  'ТиНАО — Троицкий и Новомосковский', 'Московская область', 'Другой регион'
 ];
 
 const DISABLE_GROUPS = ['Ребенок-инвалид', 'I группа', 'II группа', 'III группа', 'Нет'];
@@ -4172,11 +4225,11 @@ const CARD_SECTIONS = [
 ];
 
 const SECTION_FIELDS = {
-  person: ['photo', 'lastName', 'firstName', 'middleName', 'birthDate', 'telephone', 'email',
+  person: ['photo', 'lastName', 'firstName', 'middleName', 'birthDate', 'telephone', 'email', 'comment',
     'regAddress', 'factAddress', 'factSameReg', 'district', 'area', 'educationPlace'],
   doc: ['docType', 'docForeign', 'snils', 'docSeries', 'docNumber', 'docIssuer', 'docIssuerDate',
     'mseIssueDate', 'mseValidDate', 'mseIndefinite', 'specialNote'],
-  med: ['status', 'disableGroup', 'groupId', 'CRGMain', 'nozology', 'diagnosis'],
+  med: ['status', 'disableGroup', 'groupId', 'crgRows', 'nozology', 'diagnosis'],
   rep: ['legalCapacity', 'guardianBasis']
 };
 const SECTION_OF = {};
@@ -4194,7 +4247,8 @@ const CARD_LABELS = {
   docIssuerDate: 'дата выдачи документа', mseIssueDate: 'дата выдачи МСЭ',
   mseValidDate: 'срок действия МСЭ', mseIndefinite: 'бессрочность МСЭ',
   specialNote: 'особые отметки', status: 'статус карточки',
-  disableGroup: 'группа инвалидности', groupId: 'учебная группа', CRGMain: 'ЦРГ',
+  disableGroup: 'группа инвалидности', groupId: 'учебная группа', CRGMain: 'основная ЦРГ',
+  crgRows: 'ЦРГ', crgDesignations: 'ЦРГ и подгруппы', comment: 'комментарий',
   nozology: 'нозология', diagnosis: 'диагнозы',
   relation: 'степень родства', passportSeries: 'серия паспорта',
   passportNumber: 'номер паспорта', passportIssuer: 'кем выдан паспорт',
@@ -4222,7 +4276,34 @@ const cardError = ref('');
 const cardPhotoBusy = ref(false);
 const cardPhotoError = ref('');
 const crgList = ref([]);
+const crgDescList = ref([]);
 const nozologyList = ref([]);
+
+const crgChildOf = (id) => crgList.value.find((c) => String(c.id) === String(id))?.child;
+const crgChoices = (i) => {
+  if (i === 0 || !cardForm.value?.crgRows?.[0]?.crgId) return crgList.value;
+  const child = crgChildOf(cardForm.value.crgRows[0].crgId);
+  return crgList.value.filter((c) => !!c.child === !!child);
+};
+const crgSubsOf = (crgId) => (crgId ? crgDescList.value.filter((s) => String(s.categoryId) === String(crgId)) : []);
+const addCardCrgRow = () => {
+  if (!cardForm.value || cardForm.value.crgRows.length >= 13) return;
+  cardForm.value.crgRows.push({ crgId: '', subId: '' });
+};
+const crgRowsOf = (r) => {
+  if (!r?.CRGMain) return [{ crgId: '', subId: '' }];
+  const subs = Array.isArray(r.secondaryCRG) ? r.secondaryCRG : [];
+  const extras = (Array.isArray(r.extraCRG) ? [...r.extraCRG] : [])
+    .sort((a, b) => (a.CRGRecipientExtra?.position ?? 0) - (b.CRGRecipientExtra?.position ?? 0))
+    .map((c) => c.id);
+  const rows = [];
+  for (const id of [r.CRGMain, ...extras]) {
+    const own = subs.filter((s) => s.categoryId === id);
+    if (own.length) own.forEach((s) => rows.push({ crgId: String(id), subId: String(s.id) }));
+    else rows.push({ crgId: String(id), subId: '' });
+  }
+  return rows;
+};
 
 const hasDoc = computed(() => !!doc.value);
 const hasRep = computed(() => !!recipient.value?.representative);
@@ -4241,11 +4322,12 @@ const cardSnapshot = () => {
     guardianBasis: txt(r.guardianBasis),
     lastName: txt(r.lastName), firstName: txt(r.firstName), middleName: txt(r.middleName),
     birthDate: toInputDate(r.birthDate),
-    telephone: txt(r.telephone), email: txt(r.email),
+    telephone: txt(r.telephone), email: txt(r.email), comment: txt(r.comment),
     status: r.status || 'active',
     disableGroup: r.disableGroup || 'Нет',
     diagnosis: txt(r.diagnosis),
-    nozology: idStr(r.nozology), groupId: idStr(r.groupId), CRGMain: idStr(r.CRGMain),
+    nozology: idStr(r.nozology), groupId: idStr(r.groupId),
+    crgRows: crgRowsOf(r),
     docType: d.docType || 'Свидетельство',
     docForeign: !!d.docForeign,
     docSeries: txt(d.docSeries), docNumber: txt(d.docNumber), docIssuer: txt(d.docIssuer),
@@ -4268,7 +4350,12 @@ const cardDiff = computed(() => {
   if (!base || !form) return [];
   const out = [];
   for (const k of Object.keys(base)) {
-    if (k !== 'rep' && form[k] !== base[k]) out.push(k);
+    if (k === 'rep') continue;
+    if (k === 'crgRows') {
+      if (JSON.stringify(form.crgRows) !== JSON.stringify(base.crgRows)) out.push(k);
+      continue;
+    }
+    if (form[k] !== base[k]) out.push(k);
   }
   for (const k of REP_FORM_FIELDS) {
     if (form.rep[k] !== base.rep[k]) out.push('rep.' + k);
@@ -4353,6 +4440,12 @@ const loadCardRefs = async () => {
       const { data } = await api.get('/lists/crg');
       crgList.value = Array.isArray(data) ? data : [];
     } catch (err) { console.error('loadCardRefs crg', err); }
+  }
+  if (!crgDescList.value.length) {
+    try {
+      const { data } = await api.get('/lists/crg-desc');
+      crgDescList.value = Array.isArray(data) ? data : [];
+    } catch (err) { console.error('loadCardRefs crg-desc', err); }
   }
   if (!nozologyList.value.length) {
     try {
@@ -4453,7 +4546,12 @@ const saveCardEdit = async () => {
     const rep = {};
     for (const f of cardDiff.value) {
       if (f.startsWith('rep.')) rep[f.slice(4)] = cardForm.value.rep[f.slice(4)];
-      else body[f] = cardForm.value[f];
+      else if (f === 'crgRows') {
+        body.crgDesignations = cardForm.value.crgRows.map((row) => ({
+          crgId: Number(row.crgId) || null,
+          subId: row.subId ? Number(row.subId) : null
+        }));
+      } else body[f] = cardForm.value[f];
     }
     if (Object.keys(rep).length) body.representative = rep;
 
@@ -4846,6 +4944,8 @@ onUnmounted(() => {
 .kv-val { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0.375rem; min-width: 0; }
 .kv-text { font-size: 0.9375rem; color: var(--ink-strong); line-height: 1.45; word-break: break-word; margin: 0; }
 .kv-text .code { font-weight: 600; color: var(--sage-700); margin-right: 0.25rem; }
+.crg-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.3125rem; flex: 1 1 100%; min-width: 0; }
+.kv-comment { white-space: pre-line; }
 .kv-diag {
   flex: 1 1 12rem; min-width: 0; margin: 0; padding-left: 1.25rem;
   font-size: 0.9375rem; color: var(--ink-strong); line-height: 1.45;
@@ -5364,6 +5464,22 @@ onUnmounted(() => {
 .du-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem 0.875rem; }
 .du-field { display: flex; flex-direction: column; gap: 0.3125rem; min-width: 0; }
 .du-field-full { grid-column: 1 / -1; }
+.ce-crg { gap: 0.5rem; }
+.ce-crg-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 0.5rem; align-items: center; }
+.ce-crg-row > select:only-of-type { grid-column: 1 / 3; }
+.ce-crg-del, .ce-crg-add {
+  border: none; background: none; font: inherit; font-size: 0.8125rem; font-weight: 600; cursor: pointer;
+  padding: 0.375rem 0.5rem; border-radius: 0.5rem;
+}
+.ce-crg-del { color: var(--rose-700, #B04A3A); }
+.ce-crg-del:hover { background: rgba(176, 74, 58, .08); }
+.ce-crg-add { align-self: flex-start; color: var(--sage-700); padding-left: 0; }
+.ce-crg-add:hover { text-decoration: underline; }
+@media (max-width: 40rem) {
+  .ce-crg-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .ce-crg-row > select:nth-of-type(2) { grid-column: 1 / 2; grid-row: 2; }
+  .ce-crg-row > select:only-of-type { grid-column: 1 / 2; }
+}
 .ce-photo {
   display: flex; align-items: center; gap: 1rem;
   padding: 0.75rem 0.875rem;

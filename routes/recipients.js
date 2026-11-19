@@ -7,7 +7,7 @@ import { authMiddleware, roleMiddleware } from '../middleware/auth.js';
 import {
   Recipient, ReGroup, LegalRepresentative,
   Nozology, CRG, CRGDesc, User,
-  RecipientDoc, RecipientDocVersion, RecipientScanDoc, ReResult, CRGRecipientSec, DocType,
+  RecipientDoc, RecipientDocVersion, RecipientScanDoc, ReResult, CRGRecipientSec, CRGRecipientExtra, DocType,
   ScheduleEvent, Direction, RecipientDraft, RecipientDraftScan,
   FamilyStatus, LegalRepFamilyStatus,
   DiagnosticSession, DiagnosticAssignment, DiagnosticConclusion, AccessGrant, RepresentativeRelease
@@ -47,6 +47,7 @@ const detailInclude = [
   { model: Nozology, as: 'nozologyRef' },
   { model: CRG, as: 'crgMain' },
   { model: CRGDesc, as: 'secondaryCRG' },
+  { model: CRG, as: 'extraCRG', through: { attributes: ['position'] } },
   { model: RecipientDoc, as: 'docs' }
 ];
 
@@ -1047,10 +1048,34 @@ function readIntakeScans(raw, codeToId) {
   return { list };
 }
 
+const COMMENT_MAX = 1000;
+const CRG_EXTRA_MAX = 12;
+
+const crgCodeVariants = (code) => {
+  const raw = String(code ?? '').trim();
+  const num = raw.replace(/^ЦРГ\s*/i, '').trim();
+  return { raw, num, variants: [raw, `ЦРГ ${num}`] };
+};
+
+async function findCrgRow(code, child, transaction) {
+  const { num, variants } = crgCodeVariants(code);
+  const row = await CRG.findOne({ where: { code: { [Op.in]: variants }, child: !!child }, transaction });
+  if (!row) {
+    throw new IntakeError(`ЦРГ ${num} (${child ? 'для детей' : 'для взрослых'}) не найдена в справочнике`);
+  }
+  return row;
+}
+
+async function findCrgSub(subCode, categoryId, transaction) {
+  const { raw, variants } = crgCodeVariants(subCode);
+  if (!raw) return null;
+  return CRGDesc.findOne({ where: { code: { [Op.in]: variants }, categoryId }, transaction });
+}
+
 router.post('/intake', authMiddleware, roleMiddleware(...INTAKE_ROLES), async (req, res, next) => {
   const {
     recipient = {}, doc = {},
-    nozologyClasses = [], crg = {}, groupId, familyStatuses = []
+    nozologyClasses = [], crg = {}, crgExtra = [], groupId, familyStatuses = []
   } = req.body;
 
   const representative = req.body.representative || {};
@@ -1159,16 +1184,7 @@ router.post('/intake', authMiddleware, roleMiddleware(...INTAKE_ROLES), async (r
       if (!crg.code) {
         throw new IntakeError('Не выбрана целевая реабилитационная группа (ЦРГ, шаг 2)');
       }
-      const crgRaw = String(crg.code).trim();
-      const crgNum = crgRaw.replace(/^ЦРГ\s*/i, '').trim();
-      const crgRow = await CRG.findOne({
-        where: { code: { [Op.in]: [crgRaw, `ЦРГ ${crgNum}`] }, child: !!crg.child },
-        transaction: t
-      });
-      if (!crgRow) {
-        const who = crg.child ? 'для детей' : 'для взрослых';
-        throw new IntakeError(`ЦРГ ${crgNum} (${who}) не найдена в справочнике`);
-      }
+      const crgRow = await findCrgRow(crg.code, crg.child, t);
       const crgId = crgRow.id;
 
       const uniqSuffix = crypto.randomBytes(5).toString('hex');
@@ -1250,23 +1266,31 @@ router.post('/intake', authMiddleware, roleMiddleware(...INTAKE_ROLES), async (r
           ? 'incapable'
           : 'capable',
         guardianBasis: blankToNull(recipient.guardianBasis) ? String(recipient.guardianBasis).trim().slice(0, 500) : null,
+        comment: blankToNull(recipient.comment) ? String(recipient.comment).trim().slice(0, COMMENT_MAX) : null,
         createdAt: new Date(),
         createdBy: req.user?.id ?? null
       }, { transaction: t });
 
-      const subRaw = String(crg.subCode || '').trim();
-      if (subRaw) {
-        const subNum = subRaw.replace(/^ЦРГ\s*/i, '').trim();
-        const sub = await CRGDesc.findOne({
-          where: { code: { [Op.in]: [subRaw, `ЦРГ ${subNum}`] }, categoryId: crgId },
-          transaction: t
-        });
-        if (sub) {
-          await CRGRecipientSec.create(
-            { idRecipient: created.id, idCRGDesc: sub.id },
-            { transaction: t }
-          );
+      const subIds = new Set();
+      const addSub = async (subCode, categoryId) => {
+        const sub = await findCrgSub(subCode, categoryId, t);
+        if (!sub || subIds.has(sub.id)) return;
+        subIds.add(sub.id);
+        await CRGRecipientSec.create({ idRecipient: created.id, idCRGDesc: sub.id }, { transaction: t });
+      };
+      await addSub(crg.subCode, crgId);
+
+      const extraIds = new Set([crgId]);
+      let position = 0;
+      for (const item of (Array.isArray(crgExtra) ? crgExtra : []).slice(0, CRG_EXTRA_MAX)) {
+        if (!item?.code) continue;
+        const row = await findCrgRow(item.code, crg.child, t);
+        if (!extraIds.has(row.id)) {
+          extraIds.add(row.id);
+          position += 1;
+          await CRGRecipientExtra.create({ idRecipient: created.id, idCRG: row.id, position }, { transaction: t });
         }
+        await addSub(item.subCode, row.id);
       }
 
       const mseIndefinite = doc.mseIndefinite === true || doc.mseIndefinite === 'true';
@@ -1480,8 +1504,54 @@ router.put('/:id', authMiddleware, roleMiddleware('admin', 'teacher', 'employee'
 const CARD_RECIPIENT_FIELDS = [
   'firstName', 'middleName', 'lastName', 'birthDate', 'telephone', 'email',
   'status', 'disableGroup', 'diagnosis', 'nozology', 'groupId', 'CRGMain',
-  'legalCapacity', 'guardianBasis'
+  'legalCapacity', 'guardianBasis', 'comment'
 ];
+
+async function readCrgDesignations(raw, recipient) {
+  if (raw === undefined) return null;
+  if (!Array.isArray(raw) || !raw.length || raw.length > CRG_EXTRA_MAX + 1) {
+    return { error: 'ЦРГ — укажите от одной до 13 групп' };
+  }
+  const rows = raw.map((x) => ({
+    crgId: Number(x?.crgId),
+    subId: x?.subId == null || x.subId === '' ? null : Number(x.subId)
+  }));
+  if (rows.some((x) => !Number.isInteger(x.crgId) || x.crgId <= 0 || (x.subId !== null && (!Number.isInteger(x.subId) || x.subId <= 0)))) {
+    return { error: 'ЦРГ — выбрана неизвестная группа' };
+  }
+
+  const crgIds = [...new Set(rows.map((x) => x.crgId))];
+  const crgs = await CRG.findAll({ where: { id: { [Op.in]: crgIds } }, attributes: ['id', 'child'] });
+  if (crgs.length !== crgIds.length) return { error: 'ЦРГ — выбрана группа, которой нет в справочнике' };
+  const childOf = new Map(crgs.map((c) => [c.id, !!c.child]));
+  if (new Set(crgs.map((c) => !!c.child)).size > 1) {
+    return { error: 'ЦРГ — все группы должны быть из одного перечня: для детей или для взрослых' };
+  }
+
+  const subIds = [...new Set(rows.filter((x) => x.subId).map((x) => x.subId))];
+  if (subIds.length) {
+    const subs = await CRGDesc.findAll({ where: { id: { [Op.in]: subIds } }, attributes: ['id', 'categoryId'] });
+    const catOf = new Map(subs.map((s) => [s.id, s.categoryId]));
+    if (rows.some((x) => x.subId && catOf.get(x.subId) !== x.crgId)) {
+      return { error: 'ЦРГ — подгруппа не относится к выбранной группе' };
+    }
+  }
+
+  const main = rows[0].crgId;
+  const extras = crgIds.filter((id) => id !== main);
+  const [curExtra, curSubs] = await Promise.all([
+    CRGRecipientExtra.findAll({ where: { idRecipient: recipient.id }, order: [['position', 'ASC']], attributes: ['idCRG'] }),
+    CRGRecipientSec.findAll({ where: { idRecipient: recipient.id }, attributes: ['idCRGDesc'] })
+  ]);
+  const before = {
+    main: recipient.CRGMain,
+    extras: curExtra.map((x) => x.idCRG),
+    subs: curSubs.map((x) => x.idCRGDesc).sort((a, b) => a - b)
+  };
+  const after = { main, extras, subs: [...subIds].sort((a, b) => a - b) };
+  const changed = JSON.stringify(before) !== JSON.stringify(after);
+  return { before, after, changed, child: childOf.get(main) };
+}
 const CARD_DOC_FIELDS = [
   'docType', 'docForeign', 'docSeries', 'docNumber', 'docIssuer', 'docIssuerDate', 'snils',
   'mseIssueDate', 'mseValidDate', 'mseIndefinite',
@@ -1587,7 +1657,7 @@ const CARD_FIELD_LABELS = {
   firstName: 'имя', middleName: 'отчество', lastName: 'фамилия',
   birthDate: 'дата рождения', telephone: 'телефон', email: 'e-mail',
   status: 'статус карточки', disableGroup: 'группа инвалидности',
-  diagnosis: 'диагноз', nozology: 'нозология', groupId: 'группа', CRGMain: 'КРГ',
+  diagnosis: 'диагноз', nozology: 'нозология', groupId: 'группа', CRGMain: 'ЦРГ',
   relation: 'степень родства', passportSeries: 'серия паспорта',
   passportNumber: 'номер паспорта', passportIssuer: 'кем выдан паспорт',
   passportIssuerDate: 'дата выдачи паспорта', passportDeptCode: 'код подразделения',
@@ -1595,6 +1665,7 @@ const CARD_FIELD_LABELS = {
   district: 'округ проживания', area: 'район', factSameReg: 'совпадение адресов',
   mseIndefinite: 'бессрочность МСЭ',
   legalCapacity: 'дееспособность', guardianBasis: 'основание полномочий представителя',
+  comment: 'комментарий',
   ...DOC_FIELD_LABELS
 };
 
@@ -1655,6 +1726,11 @@ const collectPatch = (req, recipientId, target, allowed, categoryOf, body, scope
       continue;
     }
 
+    if (field === 'comment' && next && next.length > COMMENT_MAX) {
+      rejected.push(`${name(field)} — не длиннее ${COMMENT_MAX} символов`);
+      continue;
+    }
+
     const prev = DATE_FIELDS.has(field)
       ? (target.get(field) == null ? null : String(target.get(field)).slice(0, 10))
       : target.get(field);
@@ -1685,6 +1761,14 @@ router.patch('/:id/card', authMiddleware, roleMiddleware('admin', 'employee'), l
     const r = collectPatch(req, recipient.id, recipient, CARD_RECIPIENT_FIELDS, CATEGORY_OF.recipient, req.body);
     const d = collectPatch(req, recipient.id, doc, CARD_DOC_FIELDS, CATEGORY_OF.doc, req.body);
     const p = collectPatch(req, recipient.id, rep, CARD_REP_FIELDS, CATEGORY_OF.rep, req.body?.representative, 'у представителя ');
+
+    const crgPlan = await readCrgDesignations(req.body?.crgDesignations, recipient);
+    if (crgPlan?.error) {
+      r.rejected.push(crgPlan.error);
+    } else if (crgPlan) {
+      if (crgPlan.changed && crgPlan.after.main !== recipient.CRGMain) r.patch.CRGMain = crgPlan.after.main;
+      else delete r.patch.CRGMain;
+    }
 
     if (req.body?.photo !== undefined) {
       const photo = readCardPhoto(req.body.photo);
@@ -1800,6 +1884,7 @@ router.patch('/:id/card', authMiddleware, roleMiddleware('admin', 'employee'), l
       ...Object.keys(r.patch),
       ...Object.keys(d.patch),
       ...Object.keys(p.patch).map((f) => 'representative.' + f),
+      ...(crgPlan?.changed ? ['crgDesignations'] : []),
       ...(createdDoc ? ['docs'] : [])
     ];
     if (!changedFields.length) {
@@ -1820,8 +1905,10 @@ router.patch('/:id/card', authMiddleware, roleMiddleware('admin', 'employee'), l
       nozology: recipient.nozology,
       groupId: recipient.groupId,
       CRGMain: recipient.CRGMain,
+      ...(crgPlan?.changed ? { crgExtra: crgPlan.before.extras, crgSubs: crgPlan.before.subs } : {}),
       legalCapacity: recipient.legalCapacity,
       guardianBasis: recipient.guardianBasis,
+      comment: recipient.comment,
       ...('photo' in r.patch ? { photo: recipient.photo || '' } : {}),
       representative: rep ? rep.toJSON() : null
     };
@@ -1838,6 +1925,22 @@ router.patch('/:id/card', authMiddleware, roleMiddleware('admin', 'employee'), l
       }, { transaction: t });
 
       if (Object.keys(r.patch).length) await recipient.update(r.patch, { transaction: t });
+      if (crgPlan?.changed) {
+        await CRGRecipientExtra.destroy({ where: { idRecipient: recipient.id }, transaction: t });
+        if (crgPlan.after.extras.length) {
+          await CRGRecipientExtra.bulkCreate(
+            crgPlan.after.extras.map((idCRG, i) => ({ idRecipient: recipient.id, idCRG, position: i + 1 })),
+            { transaction: t }
+          );
+        }
+        await CRGRecipientSec.destroy({ where: { idRecipient: recipient.id }, transaction: t });
+        if (crgPlan.after.subs.length) {
+          await CRGRecipientSec.bulkCreate(
+            crgPlan.after.subs.map((idCRGDesc) => ({ idRecipient: recipient.id, idCRGDesc })),
+            { transaction: t }
+          );
+        }
+      }
       if (Object.keys(d.patch).length) await doc.update(d.patch, { transaction: t });
       if (Object.keys(p.patch).length) await rep.update(p.patch, { transaction: t });
       if (createdDoc) await RecipientDoc.create(createdDoc, { transaction: t });
@@ -1958,6 +2061,7 @@ router.delete('/:id', authMiddleware, roleMiddleware('admin', 'employee'), async
       await ScheduleEvent.destroy({ where: { recipientId: id }, transaction: t });
       await AccessGrant.destroy({ where: { recipientId: id }, transaction: t });
       await CRGRecipientSec.destroy({ where: { idRecipient: id }, transaction: t });
+      await CRGRecipientExtra.destroy({ where: { idRecipient: id }, transaction: t });
       await RecipientDoc.destroy({ where: { recipientId: id }, transaction: t });
       await RecipientScanDoc.destroy({ where: { recipId: id }, transaction: t });
       await ReResult.destroy({ where: { idRecipient: id }, transaction: t });

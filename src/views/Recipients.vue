@@ -1828,6 +1828,10 @@ onUnmounted(() => {
   background: var(--btn-secondary-bg); color: var(--btn-secondary-fg); border-color: var(--btn-secondary-border);
 }
 .t-btn-secondary:hover { background: var(--btn-secondary-bg-hover); border-color: var(--btn-secondary-border-hover); }
+.t-btn:disabled, .t-btn:disabled:hover {
+  opacity: 0.45; cursor: not-allowed;
+  background: var(--btn-secondary-bg); color: var(--btn-secondary-fg); border-color: var(--btn-secondary-border);
+}
 .t-controls {
   display: grid;
   grid-template-columns: minmax(0,1fr) auto;
