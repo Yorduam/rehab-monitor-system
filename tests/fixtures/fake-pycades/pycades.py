@@ -5,6 +5,9 @@ import base64
 SCENARIO = os.environ.get('FAKE_PYCADES', 'ok')
 SIGNER_THUMB = os.environ.get('FAKE_SIGNER_THUMB', '')
 
+if SCENARIO == 'needs-utf8-locale' and os.environ.get('LC_ALL') != 'C.UTF-8':
+    os.abort()
+
 CADESCOM_BASE64_TO_BINARY = 1
 CADESCOM_CADES_BES = 1
 
@@ -72,13 +75,20 @@ class SignedData:
         self.Content = ''
         self._signers = []
 
-    def VerifyCades(self, signature, cades_type, detached=False):
-        if self.ContentEncoding != CADESCOM_BASE64_TO_BINARY or cades_type != CADESCOM_CADES_BES or detached is not True:
-            raise Exception('unexpected arguments (0x80070057)')
+    def _check(self, signature):
         if not self.Content or not signature:
             raise Exception('empty input (0x80070057)')
+        if signature == 'MAA=':
+            raise Exception('ASN1 bad tag value met. (0x8009310B)')
         if SCENARIO == 'bad-signature':
             raise Exception('Signature verification failed. (0x80091004)')
+
+    def VerifyCades(self, signature, cades_type, detached=False):
+        if SCENARIO in ('abort-cades', 'abort-all'):
+            os.abort()
+        if self.ContentEncoding != CADESCOM_BASE64_TO_BINARY or cades_type != CADESCOM_CADES_BES or detached is not True:
+            raise Exception('unexpected arguments (0x80070057)')
+        self._check(signature)
         if SCENARIO == 'revoked':
             raise RuntimeError('The certificate is revoked. (0x80092010)')
         count = 2 if SCENARIO == 'two-signers' else 1
@@ -87,6 +97,20 @@ class SignedData:
     @property
     def Signers(self):
         return Signers(self._signers)
+
+
+def _verify(self, signature, detached, flag):
+    if SCENARIO == 'abort-all':
+        os.abort()
+    if self.ContentEncoding != CADESCOM_BASE64_TO_BINARY or detached is not True or flag != 0:
+        raise Exception('unexpected arguments (0x80070057)')
+    self._check(signature)
+    count = 2 if SCENARIO == 'two-signers' else 1
+    self._signers = [Signer(SIGNER_THUMB) for _ in range(count)]
+
+
+if SCENARIO not in ('no-verify', 'revoked'):
+    SignedData.Verify = _verify
 
 
 class _Version:

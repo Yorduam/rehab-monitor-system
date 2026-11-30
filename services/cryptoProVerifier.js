@@ -7,6 +7,20 @@ const SCRIPT_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'cryp
 const PS_SCRIPT_PATH = path.join(SCRIPT_DIR, 'verify.ps1');
 const PY_SCRIPT_PATH = path.join(SCRIPT_DIR, 'verify.py');
 const MAX_OUTPUT = 64 * 1024;
+const MAX_STDERR = 4 * 1024;
+const UNAVAILABLE_STAGES = new Set(['timeout', 'spawn', 'output', 'no-output', 'crash', 'input']);
+
+const lastStageOf = (stderr) => {
+  const marks = String(stderr || '').match(/^stage=([\w-]+)$/gm);
+  return marks ? marks[marks.length - 1].slice('stage='.length) : null;
+};
+
+const stderrTail = (stderr) => String(stderr || '')
+  .split(/\r?\n/)
+  .filter((line) => line && !/^stage=/.test(line))
+  .slice(-12)
+  .join('\n')
+  .slice(-1500) || null;
 
 const HRESULT_CODES = new Map([
   ['0x80092010', 'CERT_REVOKED'],
@@ -84,7 +98,14 @@ export function createCadescomVerifier({
     const encoded = Buffer.from(fs.readFileSync(PS_SCRIPT_PATH, 'utf8'), 'utf16le').toString('base64');
     command = [powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], env];
   } else if (backend === 'pycades') {
-    command = [python, ['-B', PY_SCRIPT_PATH], { ...env, PYTHONIOENCODING: 'utf-8' }];
+    const locale = env.TWOFA_LOCALE || 'C.UTF-8';
+    command = [python, ['-B', PY_SCRIPT_PATH], {
+      ...env,
+      PYTHONIOENCODING: 'utf-8',
+      PYTHONFAULTHANDLER: '1',
+      LC_ALL: locale,
+      LANG: locale
+    }];
   }
 
   const run = (payload) => gate(() => new Promise((resolve) => {
@@ -93,6 +114,7 @@ export function createCadescomVerifier({
       return;
     }
     let out = '';
+    let err = '';
     let settled = false;
     const finish = (result) => {
       if (settled) return;
@@ -101,33 +123,60 @@ export function createCadescomVerifier({
       resolve(result);
     };
     const [file, args, childEnv] = command;
-    const child = spawn(file, args, { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'], env: childEnv });
+    const child = spawn(file, args, { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env: childEnv });
     const timer = setTimeout(() => {
       child.kill();
-      finish({ ok: false, stage: 'timeout' });
+      finish({ ok: false, stage: 'timeout', lastStage: lastStageOf(err) });
     }, timeoutMs);
-    child.on('error', (err) => finish({ ok: false, stage: 'spawn', message: err.code || err.message }));
+    child.on('error', (e) => finish({ ok: false, stage: 'spawn', message: e.code || e.message }));
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', (chunk) => {
       out += chunk;
       if (out.length > MAX_OUTPUT) child.kill();
     });
-    child.on('close', () => {
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', (chunk) => {
+      err = (err + chunk).slice(-MAX_STDERR);
+    });
+    child.on('close', (exitCode, signal) => {
       try {
         finish(JSON.parse(out.trim()));
       } catch {
-        finish({ ok: false, stage: 'output' });
+        finish({
+          ok: false,
+          stage: signal ? 'crash' : (out.trim() ? 'output' : 'no-output'),
+          signal: signal || null,
+          exitCode: exitCode ?? null,
+          lastStage: lastStageOf(err),
+          stderr: stderrTail(err)
+        });
       }
     });
     child.stdin.on('error', () => {});
     child.stdin.end(JSON.stringify({ ...payload, revocation, timeoutSec: urlTimeoutSec }));
   }));
 
-  const unavailable = (res) => ({
-    ok: false,
-    code: 'CSP_UNAVAILABLE',
-    detail: { backend, stage: res.stage, hresult: res.hresult ?? null, platform: res.platform ?? null, message: res.message ?? null }
-  });
+  const unavailable = (res) => {
+    const detail = {
+      backend,
+      stage: res.stage,
+      hresult: res.hresult ?? null,
+      platform: res.platform ?? null,
+      message: res.message ?? null
+    };
+    if (res.signal || res.exitCode != null || res.lastStage || res.stderr) {
+      Object.assign(detail, {
+        signal: res.signal ?? null,
+        exitCode: res.exitCode ?? null,
+        lastStage: res.lastStage ?? null,
+        stderr: res.stderr ?? null
+      });
+    }
+    if (res.stage === 'crash' || res.stage === 'no-output') {
+      logger?.error?.(detail, '2FA: процесс проверки подписи КриптоПро аварийно завершился');
+    }
+    return { ok: false, code: 'CSP_UNAVAILABLE', detail };
+  };
 
   return {
     name: 'cadescom',
@@ -136,7 +185,7 @@ export function createCadescomVerifier({
     async verify({ content, signature, certificate, expectedThumbprint }) {
       const res = await run({ mode: 'verify', content, signature, certificate });
       if (!res.ok) {
-        if (['timeout', 'spawn', 'output', 'input'].includes(res.stage)) return unavailable(res);
+        if (UNAVAILABLE_STAGES.has(res.stage)) return unavailable(res);
         const code = res.stage === 'signers' ? 'SIGNATURE_INVALID' : hresultVerdict(res.stage, res.hresult);
         return { ok: false, code, detail: { stage: res.stage, hresult: res.hresult ?? null } };
       }
@@ -163,6 +212,25 @@ export function createCadescomVerifier({
       if (!res.ok) return unavailable(res);
       logger?.info?.({ backend, plugin: res.plugin, csp: res.csp }, 'КриптоПро для проверки 2FA');
       return { ok: true, backend, plugin: res.plugin, csp: res.csp };
+    },
+
+    async selfTest(method = 'auto') {
+      if (backend !== 'pycades') return { ok: true, skipped: true };
+      const res = await run({ mode: 'selftest', method });
+      if (res.ok && res.errorHandled) return { ok: true, method, hresult: res.hresult ?? null };
+      if (res.stage === 'unsupported') return { ok: false, method, unsupported: true };
+      return {
+        ok: false,
+        method,
+        detail: {
+          stage: res.stage,
+          signal: res.signal ?? null,
+          exitCode: res.exitCode ?? null,
+          lastStage: res.lastStage ?? null,
+          stderr: res.stderr ?? null,
+          message: res.message ?? null
+        }
+      };
     }
   };
 }

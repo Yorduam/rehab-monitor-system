@@ -161,6 +161,7 @@ test('админка: привязка по файлу сертификата и
 
   await page.getByRole('button', { name: 'Привязать этот сертификат' }).click();
   await expect(page.locator('.km-dl dd', { hasText: 'Иванова Анна Сергеевна' }).first()).toBeVisible();
+  await expect.poll(() => api.requests.some((r) => r.path === '/auth/2fa/users/2/certificate')).toBe(true);
   const bind = api.requests.find((r) => r.path === '/auth/2fa/users/2/certificate');
   expect(bind.body.certificate).toBe(check.body.certificate);
 

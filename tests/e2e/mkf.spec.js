@@ -180,6 +180,7 @@ test('повторная: динамика к первичной, статусы
 
   await fin.getByLabel('Заключение', { exact: true }).fill('Курс завершён, есть положительная динамика');
   await fin.getByRole('button', { name: 'Выдать заключение' }).click();
+  await expect.poll(() => api.requests.some((r) => r.path === '/schedule/sessions/41/conclusion')).toBe(true);
   const conclusion = api.requests.find((r) => r.path === '/schedule/sessions/41/conclusion').body;
   expect(conclusion.verdict).toBeUndefined();
   expect(conclusion.evaluation).toMatchObject({ informing: true, consulting: true, practice: true, satisfaction: 1 });

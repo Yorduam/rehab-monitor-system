@@ -21,6 +21,34 @@ if (!about.ok) {
 console.log(`✓ CAdESCOM доступен (${about.backend}): модуль ${about.plugin}, CSP ${about.csp || 'версия не определена'}`);
 console.log(`  проверка отзыва: ${process.env.TWOFA_REVOCATION === 'offline' ? 'offline (только локальные CRL)' : 'online (CRL/OCSP УЦ)'}`);
 
+const crashText = (r) => {
+  const d = r.detail || {};
+  const parts = [d.signal ? `сигнал ${d.signal}` : null, d.exitCode != null ? `код выхода ${d.exitCode}` : null, d.lastStage ? `шаг ${d.lastStage}` : null];
+  return parts.filter(Boolean).join(', ') || d.stage || 'неизвестно';
+};
+
+if (verifier.backend === 'pycades') {
+  console.log(`  локаль процесса проверки: ${process.env.TWOFA_LOCALE || 'C.UTF-8'}`);
+  const main = await verifier.selfTest('auto');
+  const legacy = await verifier.selfTest('cades');
+  if (legacy.ok) {
+    console.log('  VerifyCades: ошибки подписи КриптоПро возвращает штатно');
+  } else {
+    console.log(`  VerifyCades: аварийно завершается при ошибке подписи (${crashText(legacy)}) — в этой сборке pycades им пользоваться нельзя`);
+  }
+  if (main.ok) {
+    console.log('✓ проверка подписи: на заведомо неверную подпись КриптоПро отвечает ошибкой, процесс не падает');
+  } else {
+    console.log(`✗ проверка подписи аварийно завершается (${crashText(main)})`);
+    if (main.detail?.stderr) console.log('  вывод процесса:\n' + main.detail.stderr.split('\n').map((l) => '    ' + l).join('\n'));
+    console.log('  Что проверить:');
+    console.log('  1) локаль: команда "locale -a" должна показывать C.utf8 (или задайте другую через TWOFA_LOCALE);');
+    console.log('  2) pycades собран под ту же версию КриптоПро CSP и cprocsp-pki-cades, что установлены сейчас;');
+    console.log('  3) запуск вручную: echo \'{"mode":"selftest"}\' | python3 services/cryptoPro/verify.py');
+    process.exit(1);
+  }
+}
+
 const file = process.argv[2];
 if (!file) {
   console.log('Чтобы проверить цепочку и отзыв: node scripts/check2faServer.js путь/к/сертификату.cer');

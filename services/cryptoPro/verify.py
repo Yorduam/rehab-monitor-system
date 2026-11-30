@@ -4,6 +4,8 @@ import sys
 
 CADESCOM_BASE64_TO_BINARY = 1
 CADESCOM_CADES_BES = 1
+CAPICOM_VERIFY_SIGNATURE_ONLY = 0
+INVALID_CMS = 'MAA='
 
 CHECK_TRUSTED_ROOT = 0x001
 CHECK_TIME_VALIDITY = 0x002
@@ -26,6 +28,31 @@ def send(result):
     sys.stdout.write(json.dumps(result, ensure_ascii=True, separators=(',', ':')))
     sys.stdout.flush()
     sys.exit(0)
+
+
+def stage(name):
+    sys.stderr.write('stage=%s\n' % name)
+    sys.stderr.flush()
+
+
+class Unsupported(Exception):
+    pass
+
+
+def verify_signature(sd, signature, method):
+    verify = getattr(sd, 'Verify', None) if method != 'cades' else None
+    if verify is not None:
+        stage('verify-signature-only')
+        try:
+            verify(signature, True, CAPICOM_VERIFY_SIGNATURE_ONLY)
+            return 'signature-only'
+        except TypeError:
+            pass
+    if method == 'signature-only':
+        raise Unsupported('SignedData.Verify is not available')
+    stage('verify-cades')
+    sd.VerifyCades(signature, CADESCOM_CADES_BES, True)
+    return 'cades'
 
 
 def hresult_of(err):
@@ -92,11 +119,25 @@ def main():
         send(info)
 
     if mode == 'cert':
+        stage('chain')
         try:
             valid, status, thumbprint = chain_of(pycades, str(req.get('certificate') or ''), revocation)
         except Exception as err:
             send({'ok': False, 'stage': 'chain', 'hresult': hresult_of(err)})
         send({'ok': True, 'chainValid': valid, 'chainStatus': status, 'certThumbprint': thumbprint})
+
+    if mode == 'selftest':
+        method = req.get('method') if req.get('method') in ('signature-only', 'cades') else 'auto'
+        try:
+            sd = pycades.SignedData()
+            sd.ContentEncoding = CADESCOM_BASE64_TO_BINARY
+            sd.Content = 'AAAA'
+            used = verify_signature(sd, INVALID_CMS, method)
+        except Unsupported:
+            send({'ok': False, 'stage': 'unsupported'})
+        except Exception as err:
+            send({'ok': True, 'errorHandled': True, 'hresult': hresult_of(err), 'message': str(err)[:300]})
+        send({'ok': False, 'stage': 'selftest', 'method': used, 'message': 'invalid signature was accepted'})
 
     if mode != 'verify':
         send({'ok': False, 'stage': 'input'})
@@ -106,18 +147,21 @@ def main():
     except Exception as err:
         send({'ok': False, 'stage': 'com', 'hresult': hresult_of(err)})
 
+    signature = re.sub(r'\s+', '', str(req.get('signature') or ''))
     try:
         sd.ContentEncoding = CADESCOM_BASE64_TO_BINARY
         sd.Content = str(req.get('content') or '')
-        sd.VerifyCades(str(req.get('signature') or ''), CADESCOM_CADES_BES, True)
+        method = verify_signature(sd, signature, 'auto')
     except Exception as err:
         send({'ok': False, 'stage': 'signature', 'hresult': hresult_of(err), 'message': str(err)[:300]})
 
+    stage('signers')
     signers = sd.Signers
     if int(signers.Count) != 1:
         send({'ok': False, 'stage': 'signers', 'count': int(signers.Count)})
     signer_thumbprint = str(signers.Item(1).Certificate.Thumbprint).upper()
 
+    stage('chain')
     try:
         valid, status, thumbprint = chain_of(pycades, str(req.get('certificate') or ''), revocation)
     except Exception as err:
@@ -125,6 +169,7 @@ def main():
 
     send({
         'ok': True,
+        'method': method,
         'signerThumbprint': signer_thumbprint,
         'chainValid': valid,
         'chainStatus': status,

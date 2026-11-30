@@ -116,6 +116,41 @@ describe('Linux: проверка через pycades', { skip: pythonAvailable ?
     assert.equal(res.detail.stage, 'spawn');
   });
 
+  it('если VerifyCades роняет процесс, подпись проверяется через Verify без цепочки и проходит', async () => {
+    assert.deepEqual(await verify('abort-cades'), { ok: true });
+  });
+
+  it('если в pycades нет Verify, используется VerifyCades', async () => {
+    assert.deepEqual(await verify('no-verify'), { ok: true });
+  });
+
+  it('аварийное завершение КриптоПро — CSP_UNAVAILABLE с шагом и выводом процесса', async () => {
+    const res = await verify('abort-all');
+    assert.equal(res.code, 'CSP_UNAVAILABLE');
+    assert.ok(['crash', 'no-output'].includes(res.detail.stage), res.detail.stage);
+    assert.equal(res.detail.lastStage, 'verify-signature-only');
+    assert.match(String(res.detail.stderr), /Fatal Python error|Aborted/i);
+  });
+
+  it('процессу проверки задаётся локаль C.UTF-8, а не унаследованная', async () => {
+    const v = createCadescomVerifier({
+      backend: 'pycades',
+      python: PYTHON,
+      timeoutMs: 20000,
+      env: { ...process.env, PYTHONPATH: FAKE_DIR, FAKE_PYCADES: 'needs-utf8-locale', FAKE_SIGNER_THUMB: thumb, LC_ALL: 'ru_RU.KOI8-R', LANG: 'ru_RU.KOI8-R' }
+    });
+    assert.deepEqual(await v.verify({ content: 'bm9uY2U=', signature: 'TUlJQg==', certificate: certB64, expectedThumbprint: thumb }), { ok: true });
+  });
+
+  it('самопроверка: ошибки подписи обрабатываются, падение VerifyCades видно отдельно', async () => {
+    assert.equal((await verifierFor('ok').selfTest('auto')).ok, true);
+    assert.equal((await verifierFor('abort-cades').selfTest('auto')).ok, true);
+    const legacy = await verifierFor('abort-cades').selfTest('cades');
+    assert.equal(legacy.ok, false);
+    assert.equal(legacy.detail.lastStage, 'verify-cades');
+    assert.equal((await verifierFor('no-verify').selfTest('signature-only')).unsupported, true);
+  });
+
   it('проверка сертификата для привязки администратором', async () => {
     assert.deepEqual(await verifierFor('ok').checkCertificate(certDer), { ok: true, detail: { chainStatus: ['NoError'] } });
     const bad = await verifierFor('untrusted').checkCertificate(certDer);
