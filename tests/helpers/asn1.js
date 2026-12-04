@@ -66,13 +66,13 @@ export function makeCertificate({
   return { der: seq(tbs, alg, bitString(crypto.randomBytes(64))), serial, issuer };
 }
 
-export function makeSignedData({ cert, signer = cert, detached = true, includeCert = true, content = Buffer.alloc(32) }) {
+export function makeSignedData({ cert, signer = cert, detached = true, includeCert = true, content = Buffer.alloc(32), signatureValue = crypto.randomBytes(64) }) {
   const signerInfo = seq(
     int('01'),
     seq(dn([['2.5.4.3', signer.issuer]]), int(signer.serial)),
     seq(oid(GOST_HASH)),
     seq(oid(GOST_KEY)),
-    octet(crypto.randomBytes(64))
+    octet(signatureValue)
   );
   const encap = detached
     ? seq(oid('1.2.840.113549.1.7.1'))

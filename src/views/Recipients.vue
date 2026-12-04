@@ -8,10 +8,10 @@
           <div>
             <h1 class="t-page-title">Реабилитанты</h1>
             <p class="t-page-sub" v-if="activeTab !== 'drafts'">
-              Всего <strong>{{ totalCount || recipients.length }}</strong>
-              <template v-if="todayList.length"> · сегодня занимаются <strong>{{ todayList.length }}</strong></template>
-              <template v-if="tomorrowList.length">, завтра — <strong>{{ tomorrowList.length }}</strong></template>
-              <template v-if="attentionList.length"> · требуют внимания — <strong>{{ attentionList.length }}</strong></template>
+              Всего <strong>{{ quickCounts.all }}</strong>
+              <template v-if="quickCounts.today"> · сегодня занимаются <strong>{{ quickCounts.today }}</strong></template>
+              <template v-if="quickCounts.tomorrow">, завтра — <strong>{{ quickCounts.tomorrow }}</strong></template>
+              <template v-if="quickCounts.attention"> · требуют внимания — <strong>{{ quickCounts.attention }}</strong></template>
             </p>
           </div>
           <div v-if="canCreateRecipient" class="t-page-actions">
@@ -29,7 +29,7 @@
             @click.stop="setTab('active')"
           >
             Активные
-            <span class="t-tab-count">{{ totalCount || recipients.length }}</span>
+            <span class="t-tab-count">{{ quickCounts.all }}</span>
           </button>
           <button
             class="t-tab" :class="{ active: activeTab === 'drafts' }"
@@ -118,19 +118,19 @@
 
         <div class="t-filter-row" role="group" aria-label="Быстрые фильтры">
           <button class="t-chip" :class="{ active: activeFilter === 'all' }" :aria-pressed="activeFilter === 'all'" @click="setFilter('all')">
-            Все <span class="t-chip-count">{{ totalCount || recipients.length }}</span>
+            Все <span class="t-chip-count">{{ quickCounts.all }}</span>
           </button>
           <button class="t-chip" :class="{ active: activeFilter === 'today' }" :aria-pressed="activeFilter === 'today'" @click="setFilter('today')">
-            Сегодня <span class="t-chip-count">{{ todayList.length }}</span>
+            Сегодня <span class="t-chip-count">{{ quickCounts.today }}</span>
           </button>
           <button class="t-chip" :class="{ active: activeFilter === 'tomorrow' }" :aria-pressed="activeFilter === 'tomorrow'" @click="setFilter('tomorrow')">
-            Завтра <span class="t-chip-count">{{ tomorrowList.length }}</span>
+            Завтра <span class="t-chip-count">{{ quickCounts.tomorrow }}</span>
           </button>
           <button class="t-chip" :class="{ active: activeFilter === 'mygroup' }" :aria-pressed="activeFilter === 'mygroup'" @click="setFilter('mygroup')">
-            Моя группа <span class="t-chip-count">{{ myGroupCount }}</span>
+            Моя группа <span class="t-chip-count">{{ quickCounts.mygroup }}</span>
           </button>
           <button class="t-chip" :class="{ active: activeFilter === 'attention' }" :aria-pressed="activeFilter === 'attention'" @click="setFilter('attention')">
-            Требуют внимания <span class="t-chip-count">{{ attentionList.length }}</span>
+            Требуют внимания <span class="t-chip-count">{{ quickCounts.attention }}</span>
           </button>
 
           <span class="t-filter-divider" aria-hidden="true"></span>
@@ -397,17 +397,6 @@
                   </button>
                   <button
                     type="button"
-                    class="t-att-btn is-absent"
-                    :class="{ active: attendanceOf(r) === 'absent' }"
-                    :aria-pressed="attendanceOf(r) === 'absent'"
-                    :disabled="attendanceSaving[r.id]"
-                    @click.stop="setAttendance(r, 'absent')"
-                  >
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
-                    <span>Частично</span>
-                  </button>
-                  <button
-                    type="button"
                     class="t-att-btn is-left"
                     :class="{ active: attendanceOf(r) === 'left' }"
                     :aria-pressed="attendanceOf(r) === 'left'"
@@ -415,6 +404,17 @@
                     @click.stop="setAttendance(r, 'left')"
                   >
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+                    <span>Ушёл раньше</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="t-att-btn is-absent"
+                    :class="{ active: attendanceOf(r) === 'absent' }"
+                    :aria-pressed="attendanceOf(r) === 'absent'"
+                    :disabled="attendanceSaving[r.id]"
+                    @click.stop="setAttendance(r, 'absent')"
+                  >
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
                     <span>Не был</span>
                   </button>
                 </div>
@@ -1039,23 +1039,7 @@ const pluralRecipients = (n) => {
 };
 
 
-const myGroupIds = computed(() => {
-  const u = authStore.user;
-  if (!u) return [];
-  const parts = [u.lastName, u.firstName].filter(Boolean).map(s => String(s).toLowerCase());
-  if (!parts.length) return [];
-  return groupsList.value
-    .filter(g => {
-      const cur = String(g.curator || '').toLowerCase();
-      return cur && parts.every(p => cur.includes(p));
-    })
-    .map(g => g.id);
-});
-const myGroupCount = computed(() => recipients.value.filter(r => myGroupIds.value.includes(r.groupId)).length);
-
-const attentionList = computed(() => recipients.value.filter(r => r.needsAttention || r.docExpiring));
-const todayList     = computed(() => recipients.value.filter(r => r.attendsToday));
-const tomorrowList  = computed(() => recipients.value.filter(r => r.attendsTomorrow));
+const quickCounts = ref({ all: 0, today: 0, tomorrow: 0, mygroup: 0, attention: 0 });
 
 const groupOptions = computed(() => groupsList.value.map(g => ({ id: g.id, name: g.name })));
 const diagnosisOptions = computed(() => filterOptions.value.diagnoses);
@@ -1069,21 +1053,10 @@ const groupLabel = computed(() => {
   return g ? g.name : 'Группа';
 });
 
-const baseFiltered = computed(() => {
-  let list = recipients.value;
-  switch (activeFilter.value) {
-    case 'today':     list = list.filter(r => r.attendsToday); break;
-    case 'tomorrow':  list = list.filter(r => r.attendsTomorrow); break;
-    case 'mygroup':   list = list.filter(r => myGroupIds.value.includes(r.groupId)); break;
-    case 'attention': list = list.filter(r => r.needsAttention || r.docExpiring); break;
-  }
-  return list;
-});
-
 const byName = (a, b) => fullName(a).localeCompare(fullName(b), 'ru');
 
 const sections = computed(() => {
-  const list = baseFiltered.value;
+  const list = recipients.value;
   const mode = sortMode.value;
 
   if (mode === 'name-asc')  return [{ key: 'flat', title: null, subtitle: '', items: [...list].sort(byName) }];
@@ -1204,7 +1177,13 @@ const toggleFlagTip = (r, kind) => {
   openTip.value = openTip.value === k ? null : k;
 };
 
-const setFilter = (f) => { activeFilter.value = f; openFilterMenu.value = null; sortMenuOpen.value = false; };
+const setFilter = (f) => {
+  openFilterMenu.value = null; sortMenuOpen.value = false;
+  if (activeFilter.value === f) return;
+  activeFilter.value = f;
+  page.value = 1;
+  loadRecipients();
+};
 
 const toggleSortMenu = () => { sortMenuOpen.value = !sortMenuOpen.value; openFilterMenu.value = null; };
 const selectSort = (mode) => {
@@ -1464,12 +1443,14 @@ const loadRecipients = async () => {
       sort:      SERVER_SORTS.has(sortMode.value) ? sortMode.value : undefined,
       diagnosis: filterDiagnosisVal.value || (filterDiagnosis.value !== 'all' ? filterDiagnosis.value : undefined),
       groupId:   filterGroupId.value ?? undefined,
-      curatorId: filterCurator.value?.id ?? undefined
+      curatorId: filterCurator.value?.id ?? undefined,
+      quick:     activeFilter.value !== 'all' ? activeFilter.value : undefined
     };
     const res = await api.get('/recipients', { params });
     recipients.value = res.data.data;
     totalPages.value  = res.data.totalPages;
     totalCount.value  = res.data.totalCount || res.data.total || 0;
+    quickCounts.value = { ...quickCounts.value, ...(res.data.counts || {}) };
   } catch (err) {
     console.error(err);
     error.value = 'Не удалось загрузить данные.';

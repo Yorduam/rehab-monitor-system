@@ -120,9 +120,9 @@ const LIST_FIELDS = [
   'attendanceStatus', 'attendanceDate', 'createdAt', 'createdBy', 'group'
 ];
 
-async function enrichRecipients(rows, teacherUserId = null, req = null) {
-  const ids = rows.map((r) => r.id);
-  if (!ids.length) return [];
+async function loadListFlags(ids, teacherUserId = null) {
+  const flags = new Map();
+  if (!ids.length) return flags;
 
   const today = new Date();
   today.setHours(0, 0, 0, 0);
@@ -169,26 +169,57 @@ async function enrichRecipients(rows, teacherUserId = null, req = null) {
     docByRecipient.set(doc.recipientId, cur);
   }
 
+  for (const id of ids) {
+    const nextClassDate = nextByRecipient.get(id) || null;
+    const doc = docByRecipient.get(id) || { mseValidDate: null, specialNote: '' };
+    flags.set(id, {
+      nextClassDate,
+      attendsToday: nextClassDate === todayStr,
+      attendsTomorrow: nextClassDate === tomorrowStr,
+      attendsThisWeek: !!nextClassDate,
+      mseValidDate: doc.mseValidDate,
+      specialNote: doc.specialNote,
+      docExpiring: !!doc.mseValidDate && doc.mseValidDate <= soonStr,
+      needsAttention: !!doc.specialNote
+    });
+  }
+  return flags;
+}
+
+const NO_FLAGS = {
+  nextClassDate: null, attendsToday: false, attendsTomorrow: false, attendsThisWeek: false,
+  mseValidDate: null, specialNote: '', docExpiring: false, needsAttention: false
+};
+
+function enrichRecipients(rows, flags, req = null) {
   return rows.map((r) => {
     const full = r.toJSON();
     const json = {};
     for (const key of LIST_FIELDS) if (key in full) json[key] = full[key];
 
-    const nextClassDate = nextByRecipient.get(r.id) || null;
-    const doc = docByRecipient.get(r.id) || { mseValidDate: null, specialNote: '' };
-    json.attendsToday = nextClassDate === todayStr;
-    json.attendsTomorrow = nextClassDate === tomorrowStr;
-    json.attendsThisWeek = !!nextClassDate;
-    json.nextClassDate = nextClassDate;
+    const f = flags.get(r.id) || NO_FLAGS;
+    json.attendsToday = f.attendsToday;
+    json.attendsTomorrow = f.attendsTomorrow;
+    json.attendsThisWeek = f.attendsThisWeek;
+    json.nextClassDate = f.nextClassDate;
 
     const medical = req ? hasGrant(req, r.id, 'medical') : false;
-    json.docExpiring = !!doc.mseValidDate && doc.mseValidDate <= soonStr;
-    json.docExpiryDate = medical ? (doc.mseValidDate || null) : null;
-    json.needsAttention = !!doc.specialNote;
-    json.attentionNote = medical ? (doc.specialNote || null) : null;
+    json.docExpiring = f.docExpiring;
+    json.docExpiryDate = medical ? (f.mseValidDate || null) : null;
+    json.needsAttention = f.needsAttention;
+    json.attentionNote = medical ? (f.specialNote || null) : null;
     return json;
   });
 }
+
+const QUICK_FILTERS = {
+  today: (f) => f.attendsToday,
+  tomorrow: (f) => f.attendsTomorrow,
+  mygroup: (f, row, myGroupIds) => row.groupId != null && myGroupIds.has(row.groupId),
+  attention: (f) => f.needsAttention || f.docExpiring
+};
+
+const EMPTY_COUNTS = { all: 0, today: 0, tomorrow: 0, mygroup: 0, attention: 0 };
 
 const MAX_LIST_LIMIT = 200;
 
@@ -215,6 +246,8 @@ router.get('/', authMiddleware, loadGrants, async (req, res, next) => {
     const diagnosis = req.query.diagnosis;
     const groupId = req.query.groupId ? parseInt(req.query.groupId) : undefined;
     const curatorId = req.query.curatorId ? parseInt(req.query.curatorId) : undefined;
+    const quick = Object.hasOwn(QUICK_FILTERS, req.query.quick) ? req.query.quick : null;
+    const emptyPage = () => res.json({ data: [], total: 0, page, limit, totalPages: 0, counts: EMPTY_COUNTS });
 
     const where = {};
     if (search) {
@@ -232,13 +265,13 @@ router.get('/', authMiddleware, loadGrants, async (req, res, next) => {
         attributes: ['id', 'diagnosis']
       });
       const ids = candidates.filter((r) => splitDiagnoses(r.diagnosis).includes(target)).map((r) => r.id);
-      if (!ids.length) return res.json({ data: [], total: 0, page, limit, totalPages: 0 });
+      if (!ids.length) return emptyPage();
       where.id = { [Op.in]: ids };
     }
     if (curatorId) {
       const groups = await ReGroup.findAll({ where: { curatorUserId: curatorId }, attributes: ['id'] });
       const ids = groups.map((g) => g.id).filter((id) => !groupId || id === groupId);
-      if (!ids.length) return res.json({ data: [], total: 0, page, limit, totalPages: 0 });
+      if (!ids.length) return emptyPage();
       where.groupId = { [Op.in]: ids };
     } else if (groupId) {
       where.groupId = groupId;
@@ -247,23 +280,38 @@ router.get('/', authMiddleware, loadGrants, async (req, res, next) => {
     const teacherUserId = req.user.role === 'teacher' ? req.user.id : null;
     if (teacherUserId) {
       const myRecipientIds = await teacherRecipientIds(teacherUserId);
-      if (!myRecipientIds.length) {
-        return res.json({ data: [], total: 0, page, limit, totalPages: 0 });
-      }
+      if (!myRecipientIds.length) return emptyPage();
       where.id = where.id ? { [Op.and]: [where.id, { [Op.in]: myRecipientIds }] } : { [Op.in]: myRecipientIds };
     }
 
+    const baseRows = await Recipient.findAll({ where, attributes: ['id', 'groupId'] });
+    const flags = await loadListFlags(baseRows.map((r) => r.id), teacherUserId);
+    const myGroups = await ReGroup.findAll({ where: { curatorUserId: req.user.id }, attributes: ['id'] });
+    const myGroupIds = new Set(myGroups.map((g) => g.id));
+
+    const counts = { ...EMPTY_COUNTS, all: baseRows.length };
+    const quickIds = [];
+    for (const row of baseRows) {
+      const f = flags.get(row.id) || NO_FLAGS;
+      for (const [key, test] of Object.entries(QUICK_FILTERS)) {
+        if (!test(f, row, myGroupIds)) continue;
+        counts[key] += 1;
+        if (key === quick) quickIds.push(row.id);
+      }
+    }
+    if (quick && !quickIds.length) return res.json({ data: [], total: 0, page, limit, totalPages: 0, counts });
+
     const { count, rows } = await Recipient.findAndCountAll({
-      where,
+      where: quick ? { id: { [Op.in]: quickIds } } : where,
       limit,
       offset,
       include: listInclude,
       order: LIST_ORDERS[req.query.sort] || LIST_ORDERS.recent
     });
 
-    const data = await enrichRecipients(rows, teacherUserId, req);
+    const data = enrichRecipients(rows, flags, req);
 
-    res.json({ data, total: count, page, limit, totalPages: Math.ceil(count / limit) });
+    res.json({ data, total: count, page, limit, totalPages: Math.ceil(count / limit), counts });
   } catch (err) {
     next(err);
   }

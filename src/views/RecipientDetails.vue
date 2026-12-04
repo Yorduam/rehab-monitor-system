@@ -2344,7 +2344,10 @@ const versionsOf = (s) =>
     .sort((a, b) => b.id - a.id);
 const assignments = ref([]);
 const assignmentsLoading = ref(false);
-const todayStr = new Date().toISOString().slice(0, 10);
+const todayStr = (() => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+})();
 const sessions = ref([]);
 const activeSessions = computed(
   () => sessions.value.filter((s) => s.status === 'open' || s.status === 'in_progress')
