@@ -32,10 +32,26 @@ export const generalLimiter = rateLimit({
   legacyHeaders: false,
 });
 
-export const authLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 10, 
+export const limitReached = (scope) => (req, res, next, options) => {
+  req.log?.warn({ limiter: scope, ip: req.ip, path: req.path }, 'превышен лимит запросов');
+  res.status(options.statusCode).send(options.message);
+};
+
+export const AUTH_WINDOW_MS = 15 * 60 * 1000;
+export const AUTH_MAX_FAILURES = 10;
+
+export const createAuthLimiter = ({ windowMs = AUTH_WINDOW_MS, limit = AUTH_MAX_FAILURES } = {}) => rateLimit({
+  windowMs,
+  limit,
   skipSuccessfulRequests: true,
-  message: { success: false, message: 'Too many login attempts, please try again later.' },
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    code: 'RATE_LIMITED',
+    message: 'Слишком много неудачных попыток входа с этого адреса. Повторите примерно через 15 минут.'
+  },
+  handler: limitReached('login')
 });
+
+export const authLimiter = createAuthLimiter();
 

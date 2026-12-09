@@ -33,9 +33,10 @@
 
 <script setup>
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
-import { useAuthStore } from './stores/auth';
+import { useAuthStore, SESSION_EXPIRED_NOTICE } from './stores/auth';
 import { usePageStore } from './stores/page';
 import { useUiStore } from './stores/ui';
+import { startSessionWatch } from './utils/sessionWatch';
 import Sidebar from './components/Sidebar.vue';
 import Topbar from './components/Topbar.vue';
 import ChatFab from './components/ChatFab.vue';
@@ -114,6 +115,14 @@ function dashboardForRole() {
 }
 
 let stopViewportWatch = null;
+let stopSessionWatch = null;
+
+watch(() => authStore.isAuthenticated, (authed) => {
+  if (stopSessionWatch) stopSessionWatch();
+  stopSessionWatch = authed
+    ? startSessionWatch({ onExpired: () => authStore.dropSession(SESSION_EXPIRED_NOTICE) })
+    : null;
+}, { immediate: true });
 
 const onKeydown = (e) => {
   if (e.key === 'Escape') ui.closeDrawer();
@@ -135,6 +144,7 @@ onMounted(async () => {
 
 onUnmounted(() => {
   if (stopViewportWatch) stopViewportWatch();
+  if (stopSessionWatch) stopSessionWatch();
   window.removeEventListener('keydown', onKeydown);
   ui.unlockScroll(true);
 });

@@ -38,4 +38,14 @@ const logger = pino({
       }
 });
 
+export function maskQuery(url) {
+  const text = String(url ?? '');
+  const at = text.indexOf('?');
+  if (at < 0) return text;
+  const keys = [...new Set(new URLSearchParams(text.slice(at + 1)).keys())];
+  return keys.length ? `${text.slice(0, at)}?${keys.map((k) => `${k}=…`).join('&')}` : text.slice(0, at);
+}
+
+export const requestSerializer = (req) => ({ ...req, url: maskQuery(req.url), query: undefined });
+
 export default logger;

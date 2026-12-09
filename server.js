@@ -1,21 +1,22 @@
 import express from 'express';
 import cors from 'cors';
-import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import pinoHttp from 'pino-http';
 import dotenv from 'dotenv';
-import { v4 as uuidv4 } from 'uuid';
 import { Op } from '@sequelize/core';
 import { sequelize, Recipient } from './models/index.js';
 import { errorHandler } from './middleware/errorHandler.js';
-import { requestId } from './middleware/requestId.js';
+import { requestId, genRequestId } from './middleware/requestId.js';
 import { authMiddleware, staffOnly } from './middleware/auth.js';
 import { requireHttps, trustProxySetting } from './middleware/https.js';
 import { csrfProtection } from './middleware/csrf.js';
-import logger from './config/logger.js';
+import { securityHeaders, noStore, apiNotFound } from './middleware/securityHeaders.js';
+import { authLimiter, limitReached } from './middleware/rateLimiter.js';
+import logger, { requestSerializer } from './config/logger.js';
 import { MAX_REQUEST_MB } from './src/utils/uploadLimits.js';
-import { readSession } from './services/session.js';
+import { readSession, useSessionStore, jwtSecretProblem } from './services/session.js';
+import { sequelizeSessions, startSessionCleanup } from './services/sessionStore.js';
 import { createCadescomVerifier } from './services/cryptoProVerifier.js';
 import { sequelizeUsers, sequelizeChallenges, auditTwoFactor, startChallengeCleanup } from './services/twoFactor.js';
 import { sequelizePolicy } from './services/twoFactorPolicy.js';
@@ -32,10 +33,31 @@ import dashboardRoutes from './routes/dashboard.js';
 import scheduleRoutes from './routes/schedule.js';
 
 dotenv.config();
+const secretProblem = jwtSecretProblem();
+if (secretProblem) {
+  const advice = `${secretProblem}. Нужна случайная строка от 32 байт: node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"`;
+  if (process.env.NODE_ENV === 'production') {
+    console.error(`Сервер не запущен: ${advice}`);
+    process.exit(1);
+  }
+  logger.warn(advice);
+}
+useSessionStore(sequelizeSessions);
 const app = express();
 
 app.set('trust proxy', trustProxySetting());
-app.use(helmet());
+app.use(pinoHttp({
+  logger,
+  genReqId: genRequestId,
+  serializers: { req: requestSerializer },
+  customProps: (req) => ({
+    userId: req.user?.id ?? null,
+    userRole: req.user?.role ?? null
+  })
+}));
+app.use(requestId);
+app.use(securityHeaders);
+app.use('/api', noStore);
 app.use('/api', requireHttps);
 app.use(cors({
   credentials: true,
@@ -53,6 +75,7 @@ const guestLimiter = rateLimit({
   legacyHeaders: false,
   skip: (req) => isAuthenticated(req),
   message: { message: 'Слишком много запросов. Попробуйте позже (примерно через час).' },
+  handler: limitReached('guest'),
 });
 app.use('/api', guestLimiter);
 
@@ -67,18 +90,10 @@ const userLimiter = rateLimit({
     return session ? 'user:' + session.id : ipKeyGenerator(req.ip);
   },
   message: { message: 'Слишком много запросов подряд. Подождите несколько минут.' },
+  handler: limitReached('user'),
 });
 app.use('/api', userLimiter);
 
-app.use(pinoHttp({
-  logger,
-  genReqId: (req) => req.headers['x-request-id'] || uuidv4(),
-  customProps: (req) => ({
-    userId: req.user?.id ?? null,
-    userRole: req.user?.role ?? null
-  })
-}));
-app.use(requestId);
 app.use('/api', csrfProtection);
 
 const twoFactorVerifier = createCadescomVerifier({ logger });
@@ -90,6 +105,7 @@ app.use('/api/v1/auth/2fa', createTwoFactorRouter({
   policy: sequelizePolicy,
   authenticate: authMiddleware
 }));
+app.use('/api/v1/auth/login', authLimiter);
 app.use('/api/v1/auth', authRoutes);
 
 app.use('/api/v1/recipients', authMiddleware, staffOnly, recipientsRoutes);
@@ -104,7 +120,7 @@ app.use('/api/v1/documents', documentsRoutes);
 
 app.get('/api/search', authMiddleware, staffOnly, async (req, res, next) => {
   try {
-    const q = req.query.q?.toLowerCase();
+    const q = typeof req.query.q === 'string' ? req.query.q.trim().toLowerCase().slice(0, 100) : '';
     if (!q) return res.json({});
     const pages = [
       { id: 'dashboard', label: 'Дашборд', keywords: ['дашборд', 'главная'] },
@@ -133,6 +149,7 @@ app.get('/api/search', authMiddleware, staffOnly, async (req, res, next) => {
   }
 });
 
+app.use('/api', apiNotFound);
 app.use(errorHandler);
 
 const PORT = process.env.PORT || 5000;
@@ -140,6 +157,7 @@ sequelize.authenticate()
   .then(() => {
     console.log('Database connected');
     startChallengeCleanup({ logger });
+    startSessionCleanup({ logger });
     twoFactorVerifier.about().then((info) => {
       if (!info.ok) logger.warn({ detail: info.detail }, '2FA: КриптоПро для проверки подписи недоступен — вход по ключу работать не будет');
     });

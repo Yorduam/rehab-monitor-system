@@ -1,6 +1,6 @@
 
 import express from 'express';
-import { authMiddleware } from '../middleware/auth.js';
+import { authMiddleware, roleMiddleware } from '../middleware/auth.js';
 import {
   User, ReGroup, Nozology, CRG, CRGDesc,
   Direction, DocType, LegalRepresentative, FamilyStatus
@@ -100,19 +100,17 @@ router.get('/family-statuses', authMiddleware, async (req, res, next) => {
   }
 });
 
-router.get('/representatives', authMiddleware, async (req, res, next) => {
+router.get('/representatives', authMiddleware, roleMiddleware('admin', 'employee'), async (req, res, next) => {
   try {
     const items = await LegalRepresentative.findAll({
-      attributes: ['id', 'firstName', 'middleName', 'lastName', 'telephone', 'email']
+      attributes: ['id', 'firstName', 'middleName', 'lastName']
     });
     res.json(items.map(r => ({
       id: r.id,
       firstName: r.firstName,
       middleName: r.middleName,
       lastName: r.lastName,
-      fullName: [r.lastName, r.firstName, r.middleName].filter(Boolean).join(' '),
-      telephone: r.telephone,
-      email: r.email
+      fullName: [r.lastName, r.firstName, r.middleName].filter(Boolean).join(' ')
     })));
   } catch (err) {
     next(err);

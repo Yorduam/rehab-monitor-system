@@ -1285,9 +1285,9 @@ const clearSearch = () => { search.value = ''; page.value = 1; loadRecipients();
 const toggleDropdown = (id) => { activeDropdown.value = activeDropdown.value === id ? null : id; openTip.value = null; sortMenuOpen.value = false; openFilterMenu.value = null; };
 const closeDropdown  = () => { activeDropdown.value = null; openTip.value = null; sortMenuOpen.value = false; openFilterMenu.value = null; };
 
-const viewEvents      = (r) => { console.log('События', fullName(r));     closeDropdown(); };
-const viewAttendance  = (r) => { console.log('Посещаемость', fullName(r)); closeDropdown(); };
-const viewPerformance = (r) => { console.log('Успеваемость', fullName(r)); closeDropdown(); };
+const viewEvents      = () => { closeDropdown(); };
+const viewAttendance  = () => { closeDropdown(); };
+const viewPerformance = () => { closeDropdown(); };
 
 const openDetails = (id) => {
   pageStore.setPage('recipient-details', 'Карточка реабилитанта', { recipientId: id });

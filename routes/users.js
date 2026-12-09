@@ -3,6 +3,7 @@ import bcrypt from 'bcrypt'
 import { authMiddleware, roleMiddleware } from '../middleware/auth.js'
 import { User, Recipient, AdminAuditLog } from '../models/index.js'
 import { validatePassword } from '../validations/passwordPolicy.js'
+import { revokeUserSessions } from '../services/session.js'
 
 const ROLES = ['admin', 'teacher', 'employee', 'recipient']
 
@@ -167,6 +168,16 @@ router.put('/:id', authMiddleware, async (req, res, next) => {
       user.email = email
     }
 
+    if (directionId !== undefined && Number(directionId || 0) !== Number(user.directionId || 0)) {
+      if (!isAdmin) {
+        return res.status(403).json({
+          message: 'Направление специалиста меняет администратор — обратитесь к нему',
+          field: 'directionId'
+        })
+      }
+      changes.push({ field: 'directionId', from: user.directionId ?? null, to: directionId || null })
+    }
+
     if (password) user.passwordHash = await bcrypt.hash(password, 10)
     if (firstName !== undefined) user.firstName = firstName || null
     if (lastName !== undefined) user.lastName = lastName || null
@@ -195,7 +206,11 @@ router.put('/:id', authMiddleware, async (req, res, next) => {
     await user.save()
 
     if (password) {
+      await revokeUserSessions(user.id, 'password', { except: isSelf ? req.sessionId : null })
       await audit(req, isSelf ? 'password.change' : 'password.reset', user)
+    }
+    if (changes.some((c) => c.field === 'role')) {
+      await revokeUserSessions(user.id, 'role')
     }
     for (const change of changes) {
       const action = change.field === 'role' ? 'role.change'

@@ -232,7 +232,7 @@ describe('2FA: управление администратором', () => {
     assert.match(revoked.body.chainMessage, /отозван/);
   });
 
-  it('привязка по файлу: ключ сохранён, аудит «администратор», старая сессия сотрудника требует ключ', async () => {
+  it('привязка по файлу: ключ сохранён, аудит «администратор», старая сессия сотрудника завершена', async () => {
     const employee = new Client(app.base).asSession({ id: 2, role: 'employee' });
     assert.equal((await employee.get('/status')).status, 200);
 
@@ -247,7 +247,12 @@ describe('2FA: управление администратором', () => {
     assert.match(stored.certPem, /BEGIN CERTIFICATE/);
     assert.ok(fakes.auditLog.some((e) => e.action === '2fa.bind' && e.by === 'admin' && e.userId === 2));
 
-    assert.equal((await employee.get('/status')).body.code, 'MFA_REQUIRED');
+    const after = await employee.get('/status');
+    assert.equal(after.status, 401);
+    assert.equal(after.body.code, 'SESSION_EXPIRED');
+    assert.match(after.body.message, /ключ электронной подписи/);
+    assert.equal(fakes.sessions.active(2).length, 0);
+    assert.equal(fakes.sessions.active(1).length, 1);
   });
 
   it('привязка по файлу отклоняется: отозван → 422, чужой → 409, CRL недоступен → 503', async () => {

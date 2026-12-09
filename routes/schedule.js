@@ -1,6 +1,7 @@
 import express from 'express';
 import { Op } from '@sequelize/core';
 import { authMiddleware, roleMiddleware } from '../middleware/auth.js';
+import { logError } from '../middleware/errorHandler.js';
 import {
   sequelize,
   ScheduleEvent,
@@ -272,7 +273,7 @@ router.get('/specialists', authMiddleware, async (req, res) => {
     });
     res.json(teachers);
   } catch (err) {
-    console.error(err);
+    logError(req, err);
     res.status(500).json({ message: 'Ошибка сервера' });
   }
 });
@@ -281,6 +282,12 @@ router.get('/events', authMiddleware, async (req, res) => {
   try {
     const { from, to, type } = req.query;
     const where = {};
+
+    const badDate = [from, to].some((v) => v !== undefined && !(typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)));
+    if (badDate) return res.status(400).json({ message: 'Даты периода задаются в формате ГГГГ-ММ-ДД' });
+    if (type !== undefined && !(typeof type === 'string' && /^[a-z_]{1,20}$/.test(type))) {
+      return res.status(400).json({ message: 'Некорректный тип события' });
+    }
 
     if (req.user.role === 'teacher') {
       where.specialistUserId = req.user.id;
@@ -306,7 +313,7 @@ router.get('/events', authMiddleware, async (req, res) => {
     });
     res.json(events);
   } catch (err) {
-    console.error(err);
+    logError(req, err);
     res.status(500).json({ message: 'Ошибка сервера' });
   }
 });
@@ -347,7 +354,7 @@ router.post('/events', authMiddleware, roleMiddleware('admin', 'employee', 'teac
     const full = await ScheduleEvent.findByPk(event.id, { include: eventIncludes });
     res.status(201).json(full);
   } catch (err) {
-    console.error(err);
+    logError(req, err);
     res.status(500).json({ message: 'Ошибка сервера' });
   }
 });
@@ -373,7 +380,7 @@ router.patch('/events/:id', authMiddleware, roleMiddleware('admin', 'employee', 
     const full = await ScheduleEvent.findByPk(event.id, { include: eventIncludes });
     res.json(full);
   } catch (err) {
-    console.error(err);
+    logError(req, err);
     res.status(500).json({ message: 'Ошибка сервера' });
   }
 });
@@ -392,7 +399,7 @@ router.delete('/events/:id', authMiddleware, roleMiddleware('admin', 'employee',
     }
     res.json({ message: 'Событие удалено' });
   } catch (err) {
-    console.error(err);
+    logError(req, err);
     res.status(500).json({ message: 'Ошибка сервера' });
   }
 });
@@ -403,7 +410,7 @@ router.get('/assignments/readiness/:recipientId', authMiddleware, roleMiddleware
     if (!readiness) return res.status(404).json({ message: 'Реабилитант не найден' });
     res.json(readiness);
   } catch (err) {
-    console.error(err);
+    logError(req, err);
     res.status(500).json({ message: 'Ошибка сервера' });
   }
 });
@@ -581,7 +588,7 @@ router.post('/sessions', authMiddleware, roleMiddleware('admin', 'employee'), as
 
     res.status(201).json(await viewById(created.id, req.user));
   } catch (err) {
-    console.error(err);
+    logError(req, err);
     res.status(500).json({ message: 'Ошибка сервера' });
   }
 });
@@ -693,7 +700,7 @@ router.post('/sessions/observation', authMiddleware, roleMiddleware('teacher'), 
     res.status(201).json(await viewById(session.id, req.user));
   } catch (err) {
     await t.rollback();
-    console.error(err);
+    logError(req, err);
     res.status(500).json({ message: 'Ошибка сервера' });
   }
 });
@@ -735,7 +742,7 @@ router.get('/sessions', authMiddleware, roleMiddleware('admin', 'employee', 'tea
     });
     res.json(await viewsOf(rows, req.user));
   } catch (err) {
-    console.error(err);
+    logError(req, err);
     res.status(500).json({ message: 'Ошибка сервера' });
   }
 });
@@ -764,7 +771,7 @@ router.get('/pool', authMiddleware, roleMiddleware('admin', 'employee', 'teacher
     });
     res.json(list);
   } catch (err) {
-    console.error(err);
+    logError(req, err);
     res.status(500).json({ message: 'Ошибка сервера' });
   }
 });
@@ -775,7 +782,7 @@ router.get('/sessions/:id', authMiddleware, roleMiddleware('admin', 'employee', 
     if (!s) return res.status(404).json({ message: 'Заявка не найдена' });
     res.json(await viewOf(s, req.user));
   } catch (err) {
-    console.error(err);
+    logError(req, err);
     res.status(500).json({ message: 'Ошибка сервера' });
   }
 });
@@ -908,7 +915,7 @@ router.post('/sessions/:id/claim', authMiddleware, roleMiddleware('teacher'), as
     });
   } catch (err) {
     await t.rollback();
-    console.error(err);
+    logError(req, err);
     res.status(500).json({ message: 'Ошибка сервера' });
   }
 });
@@ -963,7 +970,7 @@ router.post('/sessions/:id/join', authMiddleware, roleMiddleware('teacher'), asy
 
     res.status(201).json(await viewById(session.id, req.user));
   } catch (err) {
-    console.error(err);
+    logError(req, err);
     res.status(500).json({ message: 'Ошибка сервера' });
   }
 });
@@ -1026,7 +1033,7 @@ router.post('/sessions/:id/delegate', authMiddleware, roleMiddleware('teacher'),
 
     res.status(201).json(await viewById(session.id, req.user));
   } catch (err) {
-    console.error(err);
+    logError(req, err);
     res.status(500).json({ message: 'Ошибка сервера' });
   }
 });
@@ -1110,7 +1117,7 @@ router.patch('/assignments/:id/specialist', authMiddleware, async (req, res) => 
 
     res.json(await viewById(session.id, req.user));
   } catch (err) {
-    console.error(err);
+    logError(req, err);
     res.status(500).json({ message: 'Ошибка сервера' });
   }
 });
@@ -1142,7 +1149,7 @@ router.post('/sessions/:id/cancel', authMiddleware, roleMiddleware('admin', 'emp
     await session.save();
     res.json({ message: 'Заявка отменена' });
   } catch (err) {
-    console.error(err);
+    logError(req, err);
     res.status(500).json({ message: 'Ошибка сервера' });
   }
 });
@@ -1204,7 +1211,7 @@ router.get('/sessions/:id/evaluation', authMiddleware, roleMiddleware('admin', '
       baselineSessionId: ec.ctx.baseline.sessionId
     });
   } catch (err) {
-    console.error(err);
+    logError(req, err);
     res.status(500).json({ message: 'Ошибка сервера' });
   }
 });
@@ -1227,7 +1234,7 @@ router.get('/sessions/:id/protocol', authMiddleware, roleMiddleware('admin', 'em
     });
     res.send(buffer);
   } catch (err) {
-    console.error(err);
+    logError(req, err);
     res.status(500).json({ message: 'Не удалось сформировать протокол' });
   }
 });
@@ -1345,7 +1352,7 @@ router.post('/sessions/:id/conclusion', authMiddleware, async (req, res) => {
 
     res.status(201).json(await viewById(session.id, req.user));
   } catch (err) {
-    console.error(err);
+    logError(req, err);
     res.status(500).json({ message: 'Ошибка сервера' });
   }
 });
@@ -1446,7 +1453,7 @@ router.post('/assignments', authMiddleware, roleMiddleware('admin'), async (req,
     res.status(201).json(full);
   } catch (err) {
     await t.rollback();
-    console.error(err);
+    logError(req, err);
     res.status(500).json({ message: 'Ошибка сервера' });
   }
 });
@@ -1515,7 +1522,7 @@ router.get('/assignments/:id', authMiddleware, async (req, res) => {
       canConclude: canIssueConclusion(req.user)
     });
   } catch (err) {
-    console.error(err);
+    logError(req, err);
     res.status(500).json({ message: 'Ошибка сервера' });
   }
 });
@@ -1599,7 +1606,7 @@ router.patch('/assignments/:id', authMiddleware, async (req, res) => {
     await assignment.save();
     res.json(assignment);
   } catch (err) {
-    console.error(err);
+    logError(req, err);
     res.status(500).json({ message: 'Ошибка сервера' });
   }
 });
@@ -1640,7 +1647,7 @@ router.post('/assignments/:id/complete', authMiddleware, async (req, res) => {
     const session = await sessionSummary(assignment, req.user);
     res.json({ assignment, session });
   } catch (err) {
-    console.error(err);
+    logError(req, err);
     res.status(500).json({ message: 'Ошибка сервера' });
   }
 });
@@ -1671,7 +1678,7 @@ router.post('/assignments/:id/reopen', authMiddleware, async (req, res) => {
     const session = await sessionSummary(assignment, req.user);
     res.json({ assignment, session });
   } catch (err) {
-    console.error(err);
+    logError(req, err);
     res.status(500).json({ message: 'Ошибка сервера' });
   }
 });
@@ -1701,7 +1708,7 @@ router.post('/assignments/:id/release', authMiddleware, async (req, res) => {
     }
     res.json({ message: 'Блок освобождён', sessionId: sessionId || null });
   } catch (err) {
-    console.error(err);
+    logError(req, err);
     res.status(500).json({ message: 'Ошибка сервера' });
   }
 });

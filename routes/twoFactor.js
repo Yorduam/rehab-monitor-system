@@ -9,7 +9,7 @@ import {
   decodeCertificateInput
 } from '../services/cms.js';
 import {
-  issueSession, readPending, clearPending, toPublicUser, MAX_FAILED_LOGINS, LOCK_MS
+  issueSession, readPending, clearPending, toPublicUser, revokeUserSessions, MAX_FAILED_LOGINS, LOCK_MS
 } from '../services/session.js';
 import { TWO_FACTOR_ROLES, TWO_FACTOR_MODES, isRequiredFor } from '../services/twoFactorRules.js';
 
@@ -32,15 +32,15 @@ export const ERRORS = {
   CERT_UNTRUSTED: [401, 'Сертификат выдан удостоверяющим центром, которому сервер не доверяет.'],
   FORBIDDEN_ROLE: [403, 'Вход по ключу ЭП доступен только сотрудникам центра.'],
   FORBIDDEN_ADMIN: [403, 'Это действие доступно только администратору.'],
-  CHALLENGE_NOT_FOUND: [404, 'Запрос на подпись не найден. Получите новый код.'],
+  CHALLENGE_NOT_FOUND: [404, 'Запрос на подпись не найден. Повторите попытку.'],
   USER_NOT_FOUND: [404, 'Пользователь не найден.'],
-  NONCE_REUSED: [409, 'Этот код уже использован. Получите новый.'],
+  NONCE_REUSED: [409, 'Этот запрос на подпись уже использован. Повторите попытку.'],
   TWOFA_NOT_BOUND: [409, 'К учётной записи не привязан ключ ЭП.'],
   TWOFA_ALREADY_BOUND: [409, 'Ключ уже привязан. Войдите заново.'],
   TWOFA_REQUIRED: [409, 'Вход по ключу для вас обязателен: отвязать ключ нельзя, его можно только заменить.'],
   SELF_LOCKOUT: [409, 'Сначала привяжите ключ себе: после этого изменения без ключа вы не сможете войти.'],
   CERT_IN_USE: [409, 'Этот сертификат уже привязан к другой учётной записи.'],
-  NONCE_EXPIRED: [410, 'Время на подпись истекло. Получите новый код.'],
+  NONCE_EXPIRED: [410, 'Время подтверждения истекло. Повторите попытку.'],
   ACCOUNT_LOCKED: [423, 'Учётная запись временно заблокирована.'],
   RATE_LIMITED: [429, 'Слишком много попыток. Подождите несколько минут.'],
   REVOCATION_UNAVAILABLE: [503, 'Не удалось подтвердить, что сертификат не отозван. Повторите позже; если ошибка повторяется — сообщите администратору.'],
@@ -346,7 +346,8 @@ export function createTwoFactorRouter({
         user, action: '2fa.bind', challengeId: claim.challenge.id, extra: { thumbprint: result.cert.thumbprint }
       });
     }
-    issueSession(res, user, { mfa: true });
+    const sid = await issueSession(res, user, { mfa: true, req });
+    await revokeUserSessions(user.id, '2fa', { except: sid });
     res.set('Cache-Control', 'no-store');
     return onSuccess({ ...user, ...saved.patch });
   };
@@ -414,7 +415,7 @@ export function createTwoFactorRouter({
 
       await users.update(user.id, { failedLoginCount: 0, lockedUntil: null });
       clearPending(res);
-      issueSession(res, user, { mfa: true });
+      await issueSession(res, user, { mfa: true, req });
       await audit(req, '2fa.verify', user, {
         result: 'success',
         challengeId: claim.challenge.id,
@@ -518,7 +519,8 @@ export function createTwoFactorRouter({
       if (await policy.isRequired(user)) return fail(req, res, 'TWOFA_REQUIRED', { user, action: '2fa.unbind' });
       await users.update(user.id, UNBOUND);
       await challenges.expireActive(user.id, 'login', now());
-      issueSession(res, user, { mfa: false });
+      const sid = await issueSession(res, user, { mfa: false, req });
+      await revokeUserSessions(user.id, '2fa', { except: sid });
       await audit(req, '2fa.unbind', user, { result: 'success', by: 'self', thumbprint: user.certThumbprint });
       res.set('Cache-Control', 'no-store');
       return res.json(statusView({ ...user, ...UNBOUND }, false));
@@ -628,6 +630,7 @@ export function createTwoFactorRouter({
       }
       const saved = await saveBinding(req, target, found.cert, { by: 'admin' });
       if (saved.code) return certFail(saved.code, { thumbprint });
+      await revokeUserSessions(target.id, '2fa', { except: target.id === req.user.id ? req.sessionId : null });
       const policies = await policy.getRolePolicies();
       res.set('Cache-Control', 'no-store');
       return res.json(adminView({ ...target, ...saved.patch }, policies));
@@ -642,6 +645,7 @@ export function createTwoFactorRouter({
       if (!target.twoFactorEnabled) return fail(req, res, 'TWOFA_NOT_BOUND', { user: target, action: '2fa.unbind' });
       await users.update(target.id, UNBOUND);
       await challenges.expireActive(target.id, 'login', now());
+      await revokeUserSessions(target.id, '2fa', { except: target.id === req.user.id ? req.sessionId : null });
       await audit(req, '2fa.unbind', target, { result: 'success', by: 'admin', thumbprint: target.certThumbprint });
       const policies = await policy.getRolePolicies();
       res.set('Cache-Control', 'no-store');

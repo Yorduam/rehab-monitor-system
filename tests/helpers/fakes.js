@@ -6,6 +6,7 @@ import { createTwoFactorRouter } from '../../routes/twoFactor.js';
 import { makeAuthMiddleware } from '../../middleware/sessionAuth.js';
 import { issuePending, issueSession } from '../../services/session.js';
 import { emptyRolePolicies, isRequiredFor } from '../../services/twoFactorRules.js';
+import { installMemorySessions } from './sessions.js';
 
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-secret-for-2fa-only';
 process.env.NODE_ENV = 'test';
@@ -17,6 +18,7 @@ export function createFakes() {
   const users = new Map();
   const challenges = new Map();
   const auditLog = [];
+  const sessions = installMemorySessions();
 
   const usersRepo = {
     findById: async (id) => clone(users.get(Number(id)) ?? null),
@@ -87,6 +89,7 @@ export function createFakes() {
     clock,
     users,
     challenges,
+    sessions,
     auditLog,
     verifier,
     rolePolicies,

@@ -1,6 +1,7 @@
 import express from 'express'
 import { Op } from '@sequelize/core'
 import { authMiddleware, roleMiddleware } from '../middleware/auth.js'
+import { logError } from '../middleware/errorHandler.js'
 import { sequelize, ReGroup, Recipient, User } from '../models/index.js'
 
 const router = express.Router()
@@ -24,16 +25,18 @@ function serializeGroup(group, participantsCount) {
   }
 }
 
+const MAX_PAGE_LIMIT = 200
+
 router.get('/', authMiddleware, async (req, res) => {
   try {
-    const page = parseInt(req.query.page) || 1
-    const limit = parseInt(req.query.limit) || 15
+    const page = Math.max(1, parseInt(req.query.page) || 1)
+    const limit = Math.min(MAX_PAGE_LIMIT, Math.max(1, parseInt(req.query.limit) || 15))
     const offset = (page - 1) * limit
-    const search = req.query.search || ''
+    const search = typeof req.query.search === 'string' ? req.query.search.trim().slice(0, 100) : ''
 
     const where = {}
     if (search) {
-      where.groupName = { [Op.like]: `%${search}%` }
+      where.groupName = { [Op.like]: `%${search.replace(/[\\%_]/g, (c) => '\\' + c)}%` }
     }
 
     if (req.user.role === 'teacher') {
@@ -61,7 +64,7 @@ router.get('/', authMiddleware, async (req, res) => {
       totalPages: Math.ceil(count / limit)
     })
   } catch (err) {
-    console.error(err)
+    logError(req, err)
     res.status(500).json({ message: 'Ошибка сервера' })
   }
 })
@@ -86,7 +89,7 @@ router.get('/:id/recipients', authMiddleware, async (req, res) => {
     })
     res.json(recipients)
   } catch (err) {
-    console.error(err)
+    logError(req, err)
     res.status(500).json({ message: 'Ошибка сервера' })
   }
 })
@@ -99,7 +102,7 @@ router.get('/:id', authMiddleware, async (req, res) => {
     const participantsCount = await Recipient.count({ where: { groupId: group.id } })
     res.json(serializeGroup(group, participantsCount))
   } catch (err) {
-    console.error(err)
+    logError(req, err)
     res.status(500).json({ message: 'Ошибка сервера' })
   }
 })
@@ -120,7 +123,7 @@ router.post('/', authMiddleware, roleMiddleware('admin', 'teacher'), async (req,
     const fullGroup = await ReGroup.findByPk(group.id, { include: groupIncludes })
     res.status(201).json(serializeGroup(fullGroup, 0))
   } catch (err) {
-    console.error(err)
+    logError(req, err)
     res.status(500).json({ message: 'Ошибка сервера' })
   }
 })
@@ -143,7 +146,7 @@ router.put('/:id', authMiddleware, roleMiddleware('admin', 'teacher'), async (re
     const participantsCount = await Recipient.count({ where: { groupId: updated.id } })
     res.json(serializeGroup(updated, participantsCount))
   } catch (err) {
-    console.error(err)
+    logError(req, err)
     res.status(500).json({ message: 'Ошибка сервера' })
   }
 })
@@ -167,7 +170,7 @@ router.delete('/:id', authMiddleware, roleMiddleware('admin'), async (req, res) 
     res.json({ message: 'Группа удалена', detached })
   } catch (err) {
     await t.rollback()
-    console.error(err)
+    logError(req, err)
     res.status(500).json({ message: 'Ошибка сервера' })
   }
 })

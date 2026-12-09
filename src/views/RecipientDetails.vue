@@ -238,29 +238,20 @@
                       <span v-else class="kv-text"><span v-if="district?.code" class="code">{{ district.code }}</span>{{ district?.name || '—' }}</span>
                     </dd>
                   </div>
-                  <div class="kv kv-full">
-                    <dt class="kv-key">Целевая реабилитационная группа (ЦРГ)</dt>
+                  <div class="kv kv-full" :class="{ 'is-secret': isLocked('medical') }">
+                    <dt class="kv-key">Нозология</dt>
                     <dd class="kv-val">
-                      <ul v-if="crgItems.length" class="crg-list">
-                        <li v-for="c in crgItems" :key="c.key" class="kv-text"><span v-if="c.code" class="code">{{ c.code }}</span>{{ c.name }}</li>
-                      </ul>
-                      <span v-else class="kv-text">{{ crgText }}</span>
-                    </dd>
-                  </div>
-                  <div v-if="recipient.comment || isLocked('contacts')" class="kv kv-full" :class="{ 'is-secret': isLocked('contacts') }">
-                    <dt class="kv-key">Комментарий</dt>
-                    <dd class="kv-val">
-                      <template v-if="isLocked('contacts')">
-                        <span class="kv-mask">••••••••</span>
+                      <template v-if="isLocked('medical')">
+                        <span class="kv-mask">••• ••••••••</span>
                         <span class="kv-tools">
                           <button type="button" class="kv-tool" title="Показать данные"
-                                  aria-label="Показать комментарий — с указанием причины"
-                                  @click="openReveal('contacts')">
+                                  aria-label="Показать нозологию — с указанием причины"
+                                  @click="openReveal('medical')">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"/><circle cx="12" cy="12" r="3"/></svg>
                           </button>
                         </span>
                       </template>
-                      <span v-else class="kv-text kv-comment">{{ recipient.comment }}</span>
+                      <span v-else class="kv-text"><span v-if="recipient.nozologyRef?.class" class="code">{{ recipient.nozologyRef.class }}</span>{{ nozologyName }}</span>
                     </dd>
                   </div>
                   <div class="kv kv-full">
@@ -292,6 +283,22 @@
                       <span v-else class="kv-text" :title="formatDiagnoses(recipient.diagnosis)">{{ formatDiagnoses(recipient.diagnosis) || '—' }}</span>
                     </dd>
                   </div>
+                  <div class="kv kv-full" :class="{ 'is-secret': isLocked('contacts') }">
+                    <dt class="kv-key">Комментарий</dt>
+                    <dd class="kv-val">
+                      <template v-if="isLocked('contacts')">
+                        <span class="kv-mask">••••••••</span>
+                        <span class="kv-tools">
+                          <button type="button" class="kv-tool" title="Показать данные"
+                                  aria-label="Показать комментарий — с указанием причины"
+                                  @click="openReveal('contacts')">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"/><circle cx="12" cy="12" r="3"/></svg>
+                          </button>
+                        </span>
+                      </template>
+                      <span v-else class="kv-text kv-comment">{{ recipient.comment || '—' }}</span>
+                    </dd>
+                  </div>
                 </dl>
               </div>
               <button type="button" class="card-foot" @click="activeTab = 'profile'">Анкета и медкарта
@@ -301,6 +308,26 @@
           </div>
 
           <aside class="col">
+            <section v-if="sensoryNote || (recipient.hasSensoryNote && isLocked('medical'))" class="card rd-sensory" aria-labelledby="rd-sensory-title">
+              <div class="card-head">
+                <h2 id="rd-sensory-title" class="card-title-sans rd-sensory-title">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                  Сенсорные особенности, триггеры и сигналы поддержки
+                </h2>
+              </div>
+              <div class="card-body">
+                <p v-if="sensoryNote" class="rd-sensory-text">{{ sensoryNote }}</p>
+                <div v-else class="rd-sensory-locked">
+                  <span class="kv-mask">••••••••••••</span>
+                  <button type="button" class="kv-tool" title="Показать данные"
+                          aria-label="Показать сенсорные особенности — с указанием причины"
+                          @click="openReveal('medical')">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"/><circle cx="12" cy="12" r="3"/></svg>
+                  </button>
+                </div>
+              </div>
+            </section>
+
             <section class="card">
               <div class="card-head"><h2 class="card-title-sans">Законный представитель</h2></div>
               <div class="card-body">
@@ -2569,6 +2596,7 @@ const onAssigned = () => {
 };
 
 const doc = computed(() => recipient.value?.docs?.[0] || null);
+const sensoryNote = computed(() => String(doc.value?.specialNote || '').trim());
 const age = computed(() => recipientAge(recipient.value));
 
 const heroNameScale = computed(() => {
@@ -4949,6 +4977,14 @@ onUnmounted(() => {
 .kv-text .code { font-weight: 600; color: var(--sage-700); margin-right: 0.25rem; }
 .crg-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.3125rem; flex: 1 1 100%; min-width: 0; }
 .kv-comment { white-space: pre-line; }
+.rd-sensory { background: #FFFBF3; border-color: var(--amber-100); border-left: 0.1875rem solid #D9A657; }
+.rd-sensory .card-head { border-bottom-color: var(--amber-100); }
+.rd-sensory-title { display: flex; align-items: flex-start; gap: 0.5rem; color: var(--amber-700); line-height: 1.3; }
+.rd-sensory-title svg { width: 1rem; height: 1rem; flex: 0 0 1rem; margin-top: 0.125rem; color: #B07223; }
+.rd-sensory .card-body { padding-top: 1rem; padding-bottom: 1.25rem; }
+.rd-sensory-text { margin: 0; font-size: 0.9375rem; line-height: 1.5; color: var(--ink-strong); white-space: pre-line; word-break: break-word; }
+.rd-sensory-locked { display: flex; align-items: center; gap: 0.5rem; }
+.rd-sensory-locked .kv-tool { margin-left: auto; }
 .kv-diag {
   flex: 1 1 12rem; min-width: 0; margin: 0; padding-left: 1.25rem;
   font-size: 0.9375rem; color: var(--ink-strong); line-height: 1.45;

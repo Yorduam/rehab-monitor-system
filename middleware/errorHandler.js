@@ -1,5 +1,23 @@
 import { AppError } from '../exceptions/AppError.js';
-import logger from '../config/logger.js';
+import logger, { maskQuery } from '../config/logger.js';
+
+export const errorDetails = (err) => ({
+  name: err?.name,
+  message: err?.message,
+  code: err?.original?.code ?? err?.code,
+  stack: err?.stack
+});
+
+export function logError(req, err, extra = {}) {
+  const target = req?.log || logger;
+  target.error({
+    err: errorDetails(err),
+    requestId: req?.requestId ?? null,
+    method: req?.method,
+    url: maskQuery(req?.originalUrl ?? req?.url),
+    ...extra
+  }, 'ошибка обработки запроса');
+}
 
 const BODY_ERRORS = new Map([
   ['entity.too.large', {
@@ -17,15 +35,9 @@ export const errorHandler = (err, req, res, next) => {
   const bodyError = BODY_ERRORS.get(err?.type);
   const statusCode = isKnown ? err.statusCode : bodyError ? bodyError.statusCode : 500;
 
-  logger.error({
-    requestId: req.requestId,
-    statusCode,
-    message: err.message,
-    stack: err.stack,
-    url: req.url,
-    method: req.method,
-    ip: req.ip
-  });
+  logError(req, err, { statusCode, ip: req.ip });
+
+  if (res.headersSent) return next(err);
 
   if (bodyError) {
     return res.status(statusCode).json({ success: false, message: bodyError.message, requestId: req.requestId || null });

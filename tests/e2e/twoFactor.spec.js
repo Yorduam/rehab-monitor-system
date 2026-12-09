@@ -67,14 +67,19 @@ const withPlugin = (page, opts) => page.addInitScript(installCadespluginMock, {
   ...opts
 });
 
+const SIGN = 'Войти с электронной подписью';
+
 test('успешный вход: подписывается nonce сервера сертификатом, который назвал сервер', async ({ page }) => {
   await withPlugin(page);
   const api = await mockApi(page);
   await login(page);
 
   await expect(page.getByText(fixture.bound.subject)).toBeVisible();
-  await expect(page.getByText(/Код действует ещё \d:\d\d/)).toBeVisible();
-  await page.getByRole('button', { name: 'Подписать и войти' }).click();
+  await expect(page.getByText('При необходимости введите PIN-код от электронной подписи в появившемся окне КриптоПро.')).toBeVisible();
+  await expect(page.getByText(/Подпишите одноразовый код/)).toHaveCount(0);
+  await expect(page.getByText(/действует ещё/)).toHaveCount(0);
+  await expect(page.locator('.tf-timer')).toHaveCount(0);
+  await page.getByRole('button', { name: SIGN }).click();
 
   await expect(page.locator('.sidebar-teacher')).toBeVisible();
   await expect(page.locator('#login-email')).toHaveCount(0);
@@ -96,14 +101,15 @@ test('на токене нет привязанного сертификата: 
   await login(page);
 
   await expect(page.getByText(/Другим сертификатом войти нельзя/)).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Подписать и войти' })).toBeDisabled();
-  await expect(page.getByRole('button', { name: 'Проверить снова' })).toBeVisible();
+  await expect(page.getByRole('button', { name: SIGN })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Проверить снова' })).toBeEnabled();
   expect(await page.evaluate(() => window.__cadesMock.calls.length)).toBe(0);
   expect(api.requests.some((r) => r.path === '/auth/2fa/verify')).toBe(false);
 
   await page.evaluate((bound) => window.__cadesMock.certs.push(bound), fixture.bound);
   await page.getByRole('button', { name: 'Проверить снова' }).click();
-  await expect(page.getByRole('button', { name: 'Подписать и войти' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: SIGN })).toBeEnabled();
+  expect(api.challenges).toHaveLength(1);
 });
 
 test('пользователь отменил подпись в окне КриптоПро', async ({ page }) => {
@@ -111,9 +117,9 @@ test('пользователь отменил подпись в окне Кри�
   const api = await mockApi(page);
   await login(page);
 
-  await page.getByRole('button', { name: 'Подписать и войти' }).click();
+  await page.getByRole('button', { name: SIGN }).click();
   await expect(page.getByText('Подпись отменена.')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Подписать и войти' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: SIGN })).toBeEnabled();
   expect(api.requests.some((r) => r.path === '/auth/2fa/verify')).toBe(false);
 });
 
@@ -122,18 +128,26 @@ test('неверный PIN-код', async ({ page }) => {
   await mockApi(page);
   await login(page);
 
-  await page.getByRole('button', { name: 'Подписать и войти' }).click();
+  await page.getByRole('button', { name: SIGN }).click();
   await expect(page.getByText(/Неверный PIN-код токена/)).toBeVisible();
 });
 
-test('время на подпись истекло: кнопка повтора запрашивает новый код', async ({ page }) => {
+test('время подтверждения истекло: предупреждение над кнопкой, «Повторить» начинает новую попытку', async ({ page }) => {
   await withPlugin(page);
   const api = await mockApi(page, { ttlSeconds: 2 });
   await login(page);
 
-  await expect(page.getByText('Время на подпись истекло')).toBeVisible({ timeout: 5000 });
-  await page.getByRole('button', { name: 'Получить новый код' }).click();
+  const warning = page.getByText('Время подтверждения истекло', { exact: true });
+  await expect(warning).toBeVisible({ timeout: 5000 });
+  const retry = page.getByRole('button', { name: 'Повторить' });
+  await expect(retry).toBeEnabled();
+  const [w, b] = await Promise.all([warning.boundingBox(), retry.boundingBox()]);
+  expect(w.y + w.height).toBeLessThanOrEqual(b.y);
+  await expect(page.getByRole('button', { name: SIGN })).toHaveCount(0);
+
+  await retry.click();
   await expect.poll(() => api.challenges.length).toBe(2);
+  await expect(page.getByRole('button', { name: SIGN })).toBeEnabled();
   expect(await page.evaluate(() => window.__cadesMock.calls.length)).toBe(0);
 });
 
@@ -144,19 +158,34 @@ test('сервер отклонил подпись: отозванный сер�
   });
   await login(page);
 
-  await page.getByRole('button', { name: 'Подписать и войти' }).click();
+  await page.getByRole('button', { name: SIGN }).click();
   await expect(page.getByText('Сертификат отозван удостоверяющим центром.')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Получить новый код' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Повторить' })).toBeVisible();
   await expect(page.locator('.sidebar-teacher')).toHaveCount(0);
 });
 
-test('плагин не установлен', async ({ page }) => {
-  await withPlugin(page, { pluginMissing: true });
-  await mockApi(page);
+test('сервер ответил «время истекло» — тот же экран с «Повторить»', async ({ page }) => {
+  await withPlugin(page);
+  await mockApi(page, {
+    verify: () => ({ status: 410, body: { code: 'NONCE_EXPIRED', message: 'Время подтверждения истекло. Повторите попытку.' } })
+  });
   await login(page);
 
-  await expect(page.getByText(/Не найден КриптоПро ЭЦП Browser plug-in/)).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Подписать и войти' })).toBeDisabled();
+  await page.getByRole('button', { name: SIGN }).click();
+  await expect(page.getByText('Время подтверждения истекло', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Повторить' })).toBeEnabled();
+});
+
+test('плагин не установлен: запрос на подпись не создаётся', async ({ page }) => {
+  await withPlugin(page, { pluginMissing: true });
+  const api = await mockApi(page);
+  await login(page);
+
+  await expect(page.getByText(/Не найден КриптоПро ЭЦП Browser plug-in/)).toBeVisible({ timeout: 25000 });
+  await expect(page.getByRole('button', { name: SIGN })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Проверить снова' })).toBeEnabled();
+  expect(api.challenges).toHaveLength(0);
+  expect(api.requests.some((r) => r.path === '/auth/2fa/start')).toBe(false);
 });
 
 test('nonce и подпись не попадают в localStorage, sessionStorage и консоль', async ({ page }) => {
@@ -165,7 +194,7 @@ test('nonce и подпись не попадают в localStorage, sessionStor
   await withPlugin(page);
   const api = await mockApi(page);
   await login(page);
-  await page.getByRole('button', { name: 'Подписать и войти' }).click();
+  await page.getByRole('button', { name: SIGN }).click();
   await expect(page.locator('.sidebar-teacher')).toBeVisible();
 
   const storage = await page.evaluate(() => JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage }));

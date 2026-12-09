@@ -145,7 +145,7 @@
                   <div class="rw-skip-title">Законного представителя нет</div>
                   <p class="rw-skip-sub">
                     Реабилитант совершеннолетний и представляет себя сам: согласия и заявление он подписывает лично,
-                    паспорт представителя на шаге 3 не нужен. Телефон для связи — ниже, другие контакты можно записать в комментарий.
+                    паспорт представителя на шаге 3 не нужен. Телефон для связи — ниже, другие контакты можно записать в комментарий на шаге «Данные реабилитанта».
                   </p>
                   <p v-if="minorWarning" class="rw-skip-warn">
                     По дате рождения {{ dmy(f.rBirth) }} реабилитанту {{ recipientAgeYears }} — это меньше 18 лет.
@@ -162,7 +162,7 @@
               <div class="rw-fg">
                 <div class="rw-f rw-c6">
                   <label class="rw-label" for="r-phone">Телефон реабилитанта <span class="rw-req">*</span></label>
-                  <input id="r-phone" class="rw-input" type="tel" inputmode="tel" :value="f.rPhone" @input="onMask('rPhone', $event, maskPhone, { len: 18, to: 'r-comment' })" enterkeyhint="next" maxlength="18" placeholder="+7 (___) ___-__-__" />
+                  <input id="r-phone" class="rw-input" type="tel" inputmode="tel" :value="f.rPhone" @input="onMask('rPhone', $event, maskPhone)" enterkeyhint="next" maxlength="18" placeholder="+7 (___) ___-__-__" />
                 </div>
               </div>
             </div>
@@ -281,17 +281,6 @@
                 </div>
               </div>
 
-            </div>
-
-            <div class="rw-card-body rw-comment-body">
-              <div class="rw-divider"><span class="rw-dv-label">Комментарий</span><span class="rw-dv-line"></span></div>
-              <div class="rw-fg">
-                <div class="rw-f rw-c12">
-                  <label class="rw-label" for="r-comment">Заметки к карточке <span class="rw-opt">необязательно</span></label>
-                  <textarea id="r-comment" rows="3" v-model="f.rComment" maxlength="1000" placeholder="Например: на занятия привозит бабушка — Ольга Петровна, +7 (916) 000-00-00. Свидетельство выдано в Казахстане, номер из 7 цифр."></textarea>
-                  <span class="rw-field-help">Для любых записей: другие контакты, кто привозит на занятия, особенности документов. Комментарий виден в карточке реабилитанта.</span>
-                </div>
-              </div>
             </div>
           </div>
         </section>
@@ -717,6 +706,15 @@
                     Сенсорные особенности, триггеры и сигналы поддержки
                   </label>
                   <textarea id="r-special" rows="5" v-model="f.rSpecial" maxlength="2000" placeholder="Например: Возможны эпизоды агрессии при перегрузке средой. Чувствительность к громким звукам. Резкая смена активности без подготовки вызывает тревогу…"></textarea>
+                </div>
+              </div>
+
+              <div class="rw-divider"><span class="rw-dv-label">Комментарий</span><span class="rw-dv-line"></span></div>
+              <div class="rw-fg">
+                <div class="rw-f rw-c12">
+                  <label class="rw-label" for="r-comment">Заметки к карточке <span class="rw-opt">необязательно</span></label>
+                  <textarea id="r-comment" rows="3" v-model="f.rComment" maxlength="1000" placeholder="Например: на занятия привозит бабушка — Ольга Петровна, +7 (916) 000-00-00. Свидетельство выдано в Казахстане, номер из 7 цифр."></textarea>
+                  <span class="rw-field-help rw-comment-help">Для любых записей: другие контакты, кто привозит на занятия, особенности документов. Комментарий виден в карточке реабилитанта.</span>
                 </div>
               </div>
 
@@ -3565,8 +3563,7 @@ onUnmounted(() => {
 }
 .rw-ch-sub { font-size: 0.9375rem; color: var(--rw-ink-muted); }
 .rw-card-body { padding: 1.25rem 1.5rem 1.5rem; }
-.rw-card-body + .rw-comment-body { padding-top: 0; }
-.rw-comment-body .rw-field-help { display: block; margin-top: 0.375rem; }
+.rw-comment-help { display: block; margin-top: 0.375rem; }
 .rw-fg {
   display: grid;
   grid-template-columns: repeat(12, 1fr);

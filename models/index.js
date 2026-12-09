@@ -30,6 +30,7 @@ import AccessGrant from './AccessGrant.js';
 import RepresentativeRelease from './RepresentativeRelease.js';
 import TwoFactorChallenge from './TwoFactorChallenge.js';
 import TwoFactorRolePolicy from './TwoFactorRolePolicy.js';
+import UserSession from './UserSession.js';
 
 Recipient.belongsTo(User, { as: 'user', foreignKey: 'userId' });
 User.hasOne(Recipient, { as: 'recipient', foreignKey: 'userId' });
@@ -163,5 +164,6 @@ export {
   AccessGrant,
   RepresentativeRelease,
   TwoFactorChallenge,
-  TwoFactorRolePolicy
+  TwoFactorRolePolicy,
+  UserSession
 };

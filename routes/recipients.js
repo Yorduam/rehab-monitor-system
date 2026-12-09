@@ -306,7 +306,7 @@ router.get('/', authMiddleware, loadGrants, async (req, res, next) => {
       limit,
       offset,
       include: listInclude,
-      order: LIST_ORDERS[req.query.sort] || LIST_ORDERS.recent
+      order: Object.hasOwn(LIST_ORDERS, req.query.sort) ? LIST_ORDERS[req.query.sort] : LIST_ORDERS.recent
     });
 
     const data = enrichRecipients(rows, flags, req);
@@ -892,17 +892,37 @@ router.post('/:id/representative/release', authMiddleware, roleMiddleware('admin
   }
 });
 
-router.get('/:id/enrollment/:docKey/file', authMiddleware, roleMiddleware('admin', 'teacher', 'employee'), async (req, res, next) => {
+router.get('/:id/enrollment/:docKey/file', authMiddleware, roleMiddleware('admin', 'teacher', 'employee'), loadGrants, async (req, res, next) => {
   try {
+    const recipientId = Number(req.params.id);
+    const locked = ENROLLMENT_DOC_CATEGORIES.filter((category) => !hasGrant(req, recipientId, category));
+    if (locked.length) {
+      await logAccess(req, {
+        recipientId,
+        category: locked[0],
+        action: 'denied',
+        reasonText: `Бланк документа: ${String(req.params.docKey).slice(0, 60)}`
+      });
+      return res.status(403).json({
+        message: 'Бланк заполняется паспортными данными и контактами. Сначала откройте данные карточки с указанием причины.',
+        category: locked[0]
+      });
+    }
+
     const { buffer, filename, contentType } = await generateEnrollmentDocument(req.params.id, req.params.docKey);
 
-    await logAccess(req, {
-      recipientId: Number(req.params.id),
+    const logged = await logAccess(req, {
+      recipientId,
       category: 'passport',
       action: 'download',
       reasonCode: 'contract',
       reasonText: `Бланк документа: ${req.params.docKey}`
     });
+    if (!logged) {
+      return res.status(503).json({
+        message: 'Журнал доступа временно недоступен. Выдача бланков приостановлена — сообщите администратору.'
+      });
+    }
 
     const ext = filename.split('.').pop();
     res.setHeader('Content-Type', contentType);
@@ -916,6 +936,8 @@ router.get('/:id/enrollment/:docKey/file', authMiddleware, roleMiddleware('admin
     next(err);
   }
 });
+
+const ENROLLMENT_DOC_CATEGORIES = ['passport', 'contacts'];
 
 const onlyDigits = (s) => (s || '').replace(/\D/g, '');
 
@@ -1406,7 +1428,8 @@ router.post('/intake', authMiddleware, roleMiddleware(...INTAKE_ROLES), async (r
             middleName: created.middleName,
             docTypeName,
             originalName: source.originalName,
-            uploadedAt
+            uploadedAt,
+            mimeType
           }),
           mimeType,
           sizeBytes: buffer.length,
@@ -2270,7 +2293,8 @@ router.post('/:id/scans', authMiddleware, roleMiddleware('admin', 'teacher', 'em
           middleName: recipient.middleName,
           docTypeName: codeToName.get(docKey),
           originalName,
-          uploadedAt: now
+          uploadedAt: now,
+          mimeType
         }),
         mimeType,
         sizeBytes: buffer.length,

@@ -171,6 +171,9 @@ export const redactDocRow = (doc, req) => {
 export const redactRecipient = (recipient, req) => {
   const plain = typeof recipient.toJSON === 'function' ? recipient.toJSON() : { ...recipient };
   const hidden = [];
+  if (Array.isArray(plain.docs)) {
+    plain.hasSensoryNote = !!String(plain.docs[0]?.specialNote || '').trim();
+  }
 
   for (const category of CATEGORIES) {
     if (hasGrant(req, plain.id, category)) continue;

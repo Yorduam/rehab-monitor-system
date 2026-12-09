@@ -1,14 +1,20 @@
-import { SESSION_COOKIE, verifySessionToken } from '../services/session.js';
+import { sessionCookieName, verifySessionToken, checkSession, sessionLost, isUserActive } from '../services/session.js';
 
-export const makeAuthMiddleware = (findUser, { requiresSecondFactor = async () => false } = {}) => async (req, res, next) => {
-  const token = req.cookies?.[SESSION_COOKIE];
+export const makeAuthMiddleware = (findUser, {
+  requiresSecondFactor = async () => false,
+  now = () => new Date()
+} = {}) => async (req, res, next) => {
+  const token = req.cookies?.[sessionCookieName()];
   if (!token) {
     return res.status(401).json({ message: 'Вы не вошли в систему' });
   }
   try {
     const decoded = verifySessionToken(token);
-    if (!decoded) {
-      return res.status(401).json({ message: 'Сессия истекла — войдите заново' });
+    if (!decoded) return sessionLost(res, 'invalid');
+    const state = await checkSession(decoded, { active: isUserActive(req), now: now() });
+    if (!state.ok) {
+      req.log?.info({ userId: decoded.id, reason: state.reason }, 'сессия отклонена');
+      return sessionLost(res, state.reason);
     }
     const user = await findUser(decoded.id);
     if (!user) {
@@ -18,8 +24,10 @@ export const makeAuthMiddleware = (findUser, { requiresSecondFactor = async () =
       return res.status(401).json({ code: 'MFA_REQUIRED', message: 'Войдите заново с ключом электронной подписи' });
     }
     req.user = user;
+    req.sessionId = state.sid;
+    req.sessionState = state;
     next();
   } catch (err) {
-    return res.status(401).json({ message: 'Сессия истекла — войдите заново' });
+    next(err);
   }
 };

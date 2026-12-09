@@ -215,9 +215,9 @@ function fillTemplate(buf, tokens) {
 }
 
 export function generateDocument(docType, form = {}) {
-  const entry = TEMPLATE_MAP[docType];
+  const entry = typeof docType === 'string' && Object.hasOwn(TEMPLATE_MAP, docType) ? TEMPLATE_MAP[docType] : null;
   if (!entry) {
-    const err = new Error('Неизвестный тип документа: ' + docType);
+    const err = new Error('Неизвестный тип документа: ' + String(docType).slice(0, 40));
     err.status = 400;
     throw err;
   }

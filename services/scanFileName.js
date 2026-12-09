@@ -24,16 +24,23 @@ const extensionOf = (originalName) => {
   return m ? `.${m[1].toLowerCase()}` : '';
 };
 
+const EXTENSION_BY_MIME = new Map([
+  ['application/pdf', '.pdf'],
+  ['image/jpeg', '.jpg'],
+  ['image/png', '.png'],
+  ['image/webp', '.webp']
+]);
+
 const MAX_LENGTH = 255;
 
 export const buildScanFileName = ({
   recipientId, lastName, firstName, middleName,
-  docTypeName, originalName, uploadedAt
+  docTypeName, originalName, uploadedAt, mimeType
 }) => {
   const fio = clean([lastName, firstName, middleName].filter(Boolean).join(' ')) || 'Без имени';
   const doc = clean(docTypeName) || 'Документ';
   const { day, time } = stamp(uploadedAt);
-  const ext = extensionOf(originalName);
+  const ext = EXTENSION_BY_MIME.get(mimeType) ?? extensionOf(originalName);
 
   const tail = `${day}_${time}${ext}`;
   const assemble = (f, d) => `${recipientId}_${f}_${d}_${tail}`;

@@ -74,12 +74,35 @@ describe('CSRF на всех изменяющих запросах', () => {
     }
   });
 
-  it('выдача токена: cookie читается фронтендом и переиспользуется', async () => {
+  it('выдача токена: фронтенд получает его в ответе, cookie скриптам недоступна и переиспользуется', async () => {
     const r = await fetch(`${base}/api/csrf`, { headers: { Cookie: `csrf_token=${token}` } });
     const cookie = r.headers.getSetCookie()[0];
     assert.match(cookie, new RegExp(`^csrf_token=${token};`));
-    assert.doesNotMatch(cookie, /HttpOnly/i);
+    assert.match(cookie, /HttpOnly/i);
     assert.match(cookie, /SameSite=Strict/i);
     assert.equal((await r.json()).csrfToken, token);
+  });
+
+  it('в production cookie называется __Host-csrf_token: Secure, Path=/, без Domain', async () => {
+    const prev = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'production';
+    try {
+      const r = await fetch(`${base}/api/csrf`);
+      const cookie = r.headers.getSetCookie()[0];
+      const issued = (await r.json()).csrfToken;
+      assert.match(cookie, new RegExp(`^__Host-csrf_token=${issued};`));
+      assert.match(cookie, /;\s*Secure/i);
+      assert.match(cookie, /;\s*Path=\/(;|$)/i);
+      assert.doesNotMatch(cookie, /Domain=/i);
+      assert.equal((await call('POST', { cookie: null, header: issued })).status, 403);
+      const ok = await fetch(`${base}/api/thing`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: `__Host-csrf_token=${issued}`, 'X-CSRF-Token': issued },
+        body: '{}'
+      });
+      assert.equal(ok.status, 200);
+    } finally {
+      process.env.NODE_ENV = prev;
+    }
   });
 });

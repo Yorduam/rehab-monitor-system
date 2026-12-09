@@ -11,7 +11,8 @@
     "test:e2e": "playwright test",
     "migrate:2fa": "node scripts/add2faColumns.js",
     "migrate:mkf": "node scripts/addMkfEvaluation.js",
-    "migrate:docs": "node scripts/addDocsAndDraftColumns.js"
+    "migrate:docs": "node scripts/addDocsAndDraftColumns.js",
+    "migrate:sessions": "node scripts/addUserSessions.js"
   },
   "dependencies": {
     "@sequelize/core": "^7.0.0-alpha.42",

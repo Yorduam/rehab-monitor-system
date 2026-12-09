@@ -186,7 +186,7 @@ router.get('/:id/history', authMiddleware, roleMiddleware('admin', 'employee'), 
   }
 });
 
-router.put('/:id', authMiddleware, roleMiddleware('admin', 'employee'), async (req, res, next) => {
+router.put('/:id', authMiddleware, roleMiddleware('admin', 'employee'), loadGrants, async (req, res, next) => {
   try {
     const doc = await RecipientDoc.findByPk(req.params.id);
     if (!doc) return res.status(404).json({ message: 'Документ не найден' });
@@ -217,7 +217,8 @@ router.put('/:id', authMiddleware, roleMiddleware('admin', 'employee'), async (r
     });
 
     await doc.update(patch);
-    res.json({ doc, changedFields, reason });
+    const { hiddenCategories, ...visibleDoc } = redactDocRow(doc, req);
+    res.json({ doc: visibleDoc, changedFields, reason });
   } catch (err) {
     next(err);
   }
